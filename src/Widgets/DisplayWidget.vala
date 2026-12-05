@@ -30,11 +30,11 @@ public class Sound.DisplayWidget : Gtk.Box {
     public signal void mic_scroll_event (Value event_value);
 
     construct {
-        var volume_symbol = new SoundIndicator.Symbol ("/io/elementary/wingpanel/sound/24/volume.svg") {
+        var volume_symbol = new SoundIndicator.Symbol ("/com/oculusdesktop/wingpanel/sound/24/volume.svg") {
             pixel_size = 24
         };
 
-        var mic_symbol = new SoundIndicator.Symbol ("/io/elementary/wingpanel/sound/24/microphone.svg") {
+        var mic_symbol = new SoundIndicator.Symbol ("/com/oculusdesktop/wingpanel/sound/24/microphone.svg") {
             pixel_size = 24
         };
 

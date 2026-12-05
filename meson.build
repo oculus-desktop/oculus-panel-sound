@@ -1,11 +1,11 @@
 project(
     'sound',
     'vala', 'c',
-    version: '8.0.3',
+    version: '27.0',
     meson_version: '>= 0.57.0'
 )
 
-gettext_name = 'io.elementary.panel.' + meson.project_name()
+gettext_name = 'com.oculusdesktop.panel.' + meson.project_name()
 gnome = import('gnome')
 i18n = import('i18n')
 
@@ -20,7 +20,7 @@ add_project_arguments(
     language: 'vala'
 )
 
-add_project_arguments('-DG_LOG_DOMAIN="io.elementary.wingpanel.sound"', language:'c')
+add_project_arguments('-DG_LOG_DOMAIN="com.oculusdesktop.wingpanel.sound"', language:'c')
 
 gresource = gnome.compile_resources(
     'gresource',

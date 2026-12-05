@@ -1,6 +1,6 @@
 i18n.merge_file(
     input: 'sound.metainfo.xml.in',
-    output: 'io.elementary.wingpanel.sound.metainfo.xml',
+    output: 'com.oculusdesktop.wingpanel.sound.metainfo.xml',
     po_dir: meson.project_source_root() / 'po' / 'extra',
     type: 'xml',
     install: true,
