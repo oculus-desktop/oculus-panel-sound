@@ -45,6 +45,12 @@ public interface DBusImpl : Object {
 [DBus (name="org.freedesktop.DBus.Properties")]
 public interface DbusPropIface : Object {
     public signal void properties_changed (string iface, HashTable<string,Variant> changed, string[] invalid);
+
+    /* The proxies cache properties, and Position is never announced, so some have to be asked for */
+    [DBus (name = "Get")]
+    public abstract async Variant get_value (string iface, string property) throws GLib.Error;
+    [DBus (name = "Set")]
+    public abstract async void set_value (string iface, string property, Variant value) throws GLib.Error;
 }
 
 /**
@@ -71,6 +77,8 @@ public interface PlayerIface : MprisIface {
     public abstract void play_pause () throws GLib.Error;
     public abstract void stop () throws GLib.Error;
     public abstract void play () throws GLib.Error;
+    public abstract async void set_position (ObjectPath track_id, int64 position) throws GLib.Error;
+    public signal void seeked (int64 position);
     public abstract string playback_status { owned get; }
     public abstract HashTable<string,Variant> metadata { owned get; }
     public abstract bool can_go_next { get; }

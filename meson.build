@@ -55,6 +55,7 @@ shared_module(
     'src/Widgets/Symbol.vala',
     'src/Services/PulseAudioManager.vala',
     'src/Services/MprisClient.vala',
+    'src/Services/AppStreams.vala',
     'src/Services/Volume-control.vala',
     'src/Services/Manager.vala',
     'src/Services/Device.vala',

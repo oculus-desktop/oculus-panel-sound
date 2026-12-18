@@ -18,6 +18,7 @@
 
 public class Sound.Widgets.PlayerList : Granite.Bin {
     public signal void close ();
+    public signal void volume_scrolled (Value event_value, Gtk.Adjustment adjustment);
 
     public Sound.Services.ObjectManager object_manager;
 
@@ -26,15 +27,21 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
     private PlayerRow? default_widget;
     private HashTable<string,PlayerRow> ifaces;
     private Services.DBusImpl impl;
+    /* Players that have appeared on the bus but don't have a row yet */
+    private HashTable<string,uint> pending;
+    private uint layout_id = 0;
 
-    private Gtk.ListBox listbox;
+    private Gtk.Box rows;
 
     construct {
         ifaces = new HashTable<string,PlayerRow> (str_hash, str_equal);
 
-        listbox = new Gtk.ListBox ();
+        pending = new HashTable<string,uint> (str_hash, str_equal);
 
-        child = listbox;
+        rows = new Gtk.Box (VERTICAL, 0);
+
+        child = rows;
+        margin_top = 6;
         margin_bottom = 3;
 
         Idle.add (() => {
@@ -46,16 +53,12 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
 
         object_manager.media_player_added.connect ((media_player, name, icon) => {
             bluetooth_widget = new PlayerRow.bluetooth (media_player, name, icon);
-            bluetooth_widget.close.connect (() => {
-                close ();
-            });
-
-            listbox.prepend (bluetooth_widget);
+            add_row (bluetooth_widget, true);
         });
 
         object_manager.media_player_removed.connect ((media_player) => {
             debug ("Media player %s removed", media_player.name);
-            listbox.remove (bluetooth_widget);
+            remove_row (bluetooth_widget);
         });
 
         object_manager.media_player_status_changed.connect ((status, title, artist) => {
@@ -77,16 +80,81 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
             default_player = new_player;
 
             if (default_widget != null) {
-                listbox.remove (default_widget);
+                remove_row (default_widget);
             }
 
             default_widget = new PlayerRow.default (new_player);
 
-            default_widget.close.connect (() => {
-                close ();
-            });
+            add_row (default_widget, true);
+        }
+    }
 
-            listbox.prepend (default_widget);
+    private void add_row (PlayerRow row, bool first) {
+        row.close.connect (() => {
+            close ();
+        });
+        row.notify["visible"].connect (queue_layout);
+        row.playback_changed.connect (queue_layout);
+        row.volume_scrolled.connect ((event_value, adjustment) => {
+            volume_scrolled (event_value, adjustment);
+        });
+
+        if (first) {
+            rows.prepend (row);
+        } else {
+            rows.append (row);
+        }
+
+        queue_layout ();
+    }
+
+    private void remove_row (PlayerRow row) {
+        rows.remove (row);
+        queue_layout ();
+    }
+
+    private void queue_layout () {
+        if (layout_id == 0) {
+            layout_id = Idle.add (() => {
+                layout_id = 0;
+                update_layout ();
+                return Source.REMOVE;
+            });
+        }
+    }
+
+    /**
+     * Whatever is playing is shown in full. If nothing is, the player that played last is. Everything else is compact.
+     */
+    private void update_layout () {
+        PlayerRow[] shown = {};
+        for (var child = rows.get_first_child (); child != null; child = child.get_next_sibling ()) {
+            if (child.visible) {
+                shown += (PlayerRow) child;
+            }
+        }
+
+        bool any_playing = false;
+        PlayerRow? latest = null;
+        foreach (unowned var row in shown) {
+            any_playing = any_playing || row.is_playing;
+
+            if (latest == null || row.last_played > latest.last_played
+                || (row.last_played == latest.last_played && !latest.is_running && row.is_running)) {
+                latest = row;
+            }
+        }
+
+        for (int i = 0; i < shown.length; i++) {
+            unowned var row = shown[i];
+            row.compact = any_playing ? !row.is_playing : row != latest;
+            row.show_app_name = shown.length > 1;
+
+            if (i == 0) {
+                row.remove_css_class ("separated");
+            } else {
+                row.add_css_class ("separated");
+            }
         }
     }
 
@@ -113,17 +181,14 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
             default_widget.client = iface;
             ifaces.insert (name, default_widget);
             default_widget.visible = true;
+            queue_layout ();
         } else {
             if (default_widget != null && default_widget.mpris_name == "") {
                 default_widget.visible = false;
             }
 
             PlayerRow widg = new PlayerRow (iface);
-            widg.close.connect (() => {
-                close ();
-            });
-
-            listbox.append (widg);
+            add_row (widg, false);
             ifaces.insert (name, widg);
         }
     }
@@ -139,7 +204,8 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
         } else {
             var widg = ifaces[name];
             if (widg != null) {
-                listbox.remove (widg);
+                widg.client = null;
+                remove_row (widg);
             }
         }
 
@@ -151,6 +217,27 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
             } else {
                 default_widget.visible = true;
             }
+        }
+
+        queue_layout ();
+    }
+
+    /* Some versions of VLC register both "name" and "name.instanceN" */
+    private bool is_known (string name) {
+        foreach (unowned var known in ifaces.get_keys ()) {
+            if (known == name || known.has_prefix (name + ".") || name.has_prefix (known + ".")) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void cancel_pending (string name) {
+        var id = pending[name];
+        if (id != 0) {
+            Source.remove (id);
+            pending.remove (name);
         }
     }
 
@@ -164,50 +251,39 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
 
             /* Search for existing players (launched prior to our start) */
             foreach (var name in names) {
-                if (name.has_prefix ("org.mpris.MediaPlayer2.")) {
-                    bool add = true;
-                    foreach (string name2 in ifaces.get_keys ()) {
-                        // skip if already a interface is present.
-                        // some version of vlc register two
-                        if (name2.has_prefix (name) || name.has_prefix (name2)) {
-                            add = false;
-                        }
-                    }
-                    if (add) {
-                        var iface = new_iface (name);
-                        if (iface != null) {
-                            add_iface (name, iface);
-                        }
+                if (name.has_prefix ("org.mpris.MediaPlayer2.") && !is_known (name)) {
+                    var iface = new_iface (name);
+                    if (iface != null) {
+                        add_iface (name, iface);
                     }
                 }
             }
 
             /* Also check for new mpris clients coming up while we're up */
             impl.name_owner_changed.connect ((n, o, ne) => {
-                /* Separate.. */
-                if (n.has_prefix ("org.mpris.MediaPlayer2.")) {
-                    if (o == "") {
-                        // delay the sync because otherwise the dbus properties are not yet intialized!
-                        Timeout.add (100, () => {
-                            foreach (string name in ifaces.get_keys ()) {
-                                // skip if already a interface is present.
-                                // some version of vlc register two
-                                if (name.has_prefix (n) || n.has_prefix (name)) {
-                                    return false;
-                                }
-                            }
+                if (!n.has_prefix ("org.mpris.MediaPlayer2.")) {
+                    return;
+                }
+
+                /* A player can be gone again before its row was added */
+                cancel_pending (n);
+
+                if (o != "") {
+                    destroy_iface (n);
+                } else {
+                    // delay the sync because otherwise the dbus properties are not yet intialized!
+                    pending[n] = Timeout.add (100, () => {
+                        pending.remove (n);
+
+                        if (!is_known (n)) {
                             var iface = new_iface (n);
                             if (iface != null) {
                                 add_iface (n, iface);
                             }
-                            return false;
-                        });
-                    } else {
-                        Idle.add (() => {
-                            destroy_iface (n);
-                            return false;
-                        });
-                    }
+                        }
+
+                        return Source.REMOVE;
+                    });
                 }
             });
         } catch (Error e) {

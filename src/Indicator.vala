@@ -445,6 +445,14 @@ public class Sound.Indicator : Wingpanel.Indicator {
                 close ();
             });
 
+            mpris.volume_scrolled.connect ((event_value, adjustment) => {
+                unowned var e = (Gdk.ScrollEvent) event_value.peek_pointer ();
+                double dir = 0.0;
+                if (handle_scroll_event (e, out dir)) {
+                    adjustment.value += (double) volume_step * dir / 100.0;
+                }
+            });
+
             settings_button.clicked.connect (() => {
                 show_settings ();
             });

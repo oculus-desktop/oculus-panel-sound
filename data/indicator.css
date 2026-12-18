@@ -11,6 +11,16 @@ indicator revealer revealer > symbol:dir(rtl) {
     margin-left: 1rem;
 }
 
+player-row.separated {
+    border-top: 1px solid alpha(@text_color, 0.15);
+    margin-top: 9px;
+    padding-top: 9px;
+}
+
+player-row .time {
+    font-feature-settings: "tnum";
+}
+
 device-scale .image-button,
 player-row .image-button {
     background: alpha(@text_color, 0.1);
