@@ -20,6 +20,8 @@ public class Sound.DisplayWidget : Gtk.Box {
     public signal void mic_press_event ();
 
     public bool show_mic { get; set; }
+    /* Sound is being cast to another device */
+    public bool casting { get; set; }
     public bool mic_muted { get; set; }
     public string volume_state { get; set; }
 
@@ -43,6 +45,16 @@ public class Sound.DisplayWidget : Gtk.Box {
             transition_type = SLIDE_LEFT
         };
 
+        var cast_badge = new Gtk.Image.from_icon_name ("video-display-symbolic") {
+            pixel_size = 16
+        };
+        var cast_revealer = new Gtk.Revealer () {
+            child = cast_badge,
+            transition_type = SLIDE_LEFT
+        };
+        bind_property ("casting", cast_revealer, "reveal-child", SYNC_CREATE);
+
+        append (cast_revealer);
         append (mic_revealer);
         append (volume_symbol);
 

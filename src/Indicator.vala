@@ -26,6 +26,7 @@ public class Sound.Indicator : Wingpanel.Indicator {
     private Gtk.Adjustment volume_adjustment;
     private Gtk.Adjustment mic_adjustment;
     private Widgets.PlayerList mpris;
+    private Widgets.CastRow cast_row;
     private Widgets.Scale volume_scale;
     private Widgets.Scale mic_scale;
     private Widgets.DeviceManagerWidget output_device_manager;
@@ -89,6 +90,12 @@ public class Sound.Indicator : Wingpanel.Indicator {
         );
 
         display_widget = new DisplayWidget ();
+        cast_row = new Widgets.CastRow ();
+        cast_row.notify["casting"].connect (() => {
+            display_widget.casting = cast_row.casting;
+            update_tooltip ();
+        });
+        cast_row.notify["device-name"].connect (update_tooltip);
 
         volume_control = new Services.VolumeControlPulse (); /* sub-class of Services.VolumeControl */
         volume_control.notify["volume"].connect (on_volume_change);
@@ -417,6 +424,7 @@ public class Sound.Indicator : Wingpanel.Indicator {
             main_box = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
             if (is_in_session) {
                 main_box.append (mpris);
+                main_box.append (cast_row);
                 main_box.append (new Gtk.Separator (Gtk.Orientation.HORIZONTAL));
             }
             main_box.append (volume_scale);
@@ -702,6 +710,10 @@ public class Sound.Indicator : Wingpanel.Indicator {
 
         accel_label = Granite.TOOLTIP_SECONDARY_TEXT_MARKUP.printf (accel_label);
         display_widget.tooltip_markup = "%s\n%s".printf (description, accel_label);
+        if (cast_row != null && cast_row.casting) {
+            display_widget.tooltip_markup += "\n" + Granite.TOOLTIP_SECONDARY_TEXT_MARKUP.printf (
+                Markup.escape_text (_("Casting to %s").printf (cast_row.device_name)));
+        }
     }
 }
 
