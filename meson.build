@@ -84,6 +84,7 @@ shared_module(
 
 subdir('data')
 subdir('po')
+subdir('tests')
 
 gnome.post_install(
     glib_compile_schemas: true
