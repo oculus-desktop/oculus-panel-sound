@@ -491,6 +491,8 @@ public class Sound.Indicator : Wingpanel.Indicator {
                 };
                 volume_control.volume = vol;
                 volume_scale.icon = get_volume_icon (volume_adjustment.get_value ());
+                // on_volume_change () sees the slider already there, so the panel icon is set here
+                display_widget.volume_state = get_volume_state (volume_adjustment.get_value ());
             });
 
             volume_control.bind_property ("is-listening", input_controls_revealer, "reveal-child", SYNC_CREATE);

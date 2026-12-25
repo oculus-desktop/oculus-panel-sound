@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Stands in for gnome-settings-daemon's schema, which the build does not require -->
+<schemalist>
+  <schema id="org.gnome.settings-daemon.plugins.media-keys" path="/org/gnome/settings-daemon/plugins/media-keys/">
+    <key name="volume-step" type="i">
+      <default>6</default>
+    </key>
+  </schema>
+</schemalist>
