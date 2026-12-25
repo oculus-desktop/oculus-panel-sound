@@ -87,7 +87,8 @@ public class Sound.Services.ObjectManager : Object {
             has_object = true;
             var device_object = object_manager.get_object (media_player.device);
             Sound.Services.Device cur_device = (Sound.Services.Device) device_object.get_interface ("org.bluez.Device1");
-            media_player_status = media_player.track.lookup ("Title").get_string ();
+            // Not from the track: BlueZ leaves out whatever the phone did not say
+            media_player_status = media_player.status;
             media_player_added (media_player, cur_device.name, cur_device.icon);
 
             ((DBusProxy) media_player).g_properties_changed.connect ((changed, invalid) => {
@@ -96,9 +97,9 @@ public class Sound.Services.ObjectManager : Object {
                     string title, artist;
                     track.lookup ("Title", "s", out title);
                     track.lookup ("Artist", "s", out artist);
-                    current_track_title = title;
-                    current_track_artist = artist;
-                    media_player_status_changed ("", title, artist);
+                    current_track_title = title ?? "";
+                    current_track_artist = artist ?? "";
+                    media_player_status_changed ("", current_track_title, current_track_artist);
                 }
 
                 var status_v = changed.lookup_value ("Status", VariantType.STRING);

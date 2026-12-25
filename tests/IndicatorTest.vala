@@ -566,8 +566,9 @@ private static void a_bluetooth_player (Gtk.Widget popover, FakeBlueZ bluez, Ser
     var device = new HashTable<string, HashTable<string, Variant>> (str_hash, str_equal);
     device["org.bluez.Device1"] = device_properties;
 
+    // BlueZ leaves out what the phone did not say, the title included
     var track = new HashTable<string, Variant> (str_hash, str_equal);
-    track["Title"] = "Road Song";
+    track["Album"] = "Road Songs";
     var player_properties = new HashTable<string, Variant> (str_hash, str_equal);
     player_properties["Name"] = "Player";
     player_properties["Status"] = "paused";
@@ -592,6 +593,20 @@ private static void a_bluetooth_player (Gtk.Widget popover, FakeBlueZ bluez, Ser
     service.emit (PLAYER, "org.freedesktop.DBus.Properties", "PropertiesChanged",
                   new Variant ("(sa{sv}as)", "org.bluez.MediaPlayer1", changed, null));
     wait_for (() => shows (row, "Next Road") && shows (row, "Driver"));
+    wait_for (() => row.is_playing);
+
+    var untitled = new VariantBuilder (VariantType.VARDICT);
+    var album_only = new VariantBuilder (VariantType.VARDICT);
+    album_only.add ("{sv}", "Album", new Variant.string ("Road Songs"));
+    untitled.add ("{sv}", "Track", album_only.end ());
+    untitled.add ("{sv}", "Status", new Variant.string ("paused"));
+    service.emit (PLAYER, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                  new Variant ("(sa{sv}as)", "org.bluez.MediaPlayer1", untitled, null));
+    wait_for (() => !row.is_playing);
+    changed = new VariantBuilder (VariantType.VARDICT);
+    changed.add ("{sv}", "Status", new Variant.string ("playing"));
+    service.emit (PLAYER, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                  new Variant ("(sa{sv}as)", "org.bluez.MediaPlayer1", changed, null));
     wait_for (() => row.is_playing);
 
     var buttons = all (row, typeof (Gtk.Button));
