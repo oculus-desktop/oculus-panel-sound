@@ -646,12 +646,9 @@ private static void fake_settings_app () throws Error {
 }
 
 public static int main (string[] args) {
-    unowned var session_bus = Environment.get_variable ("DBUS_SESSION_BUS_ADDRESS");
-    if (session_bus == null) {
+    if (!PrivateBus.up ()) {
         return 77;
     }
-    // BlueZ is looked for on the system bus: point that at the test's own session bus
-    Environment.set_variable ("DBUS_SYSTEM_BUS_ADDRESS", session_bus, true);
     try {
         fake_settings_app ();
     } catch (Error e) {

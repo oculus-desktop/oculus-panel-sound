@@ -349,12 +349,9 @@ static void fake_player_app () throws Error {
 }
 
 public static int main (string[] args) {
-    // The player list also watches Bluetooth players on the system bus: point that at the test's own session bus
-    unowned var session_bus = Environment.get_variable ("DBUS_SESSION_BUS_ADDRESS");
-    if (session_bus == null) {
+    if (!PrivateBus.up ()) {
         return 77;
     }
-    Environment.set_variable ("DBUS_SYSTEM_BUS_ADDRESS", session_bus, true);
     try {
         fake_player_app ();
     } catch (Error e) {

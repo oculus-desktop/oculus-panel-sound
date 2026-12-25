@@ -71,7 +71,7 @@ indicator_deps = [
 
 test('players', executable(
         'test-players',
-        'PlayersTest.vala',
+        'PlayersTest.vala', 'PrivateBus.vala',
         indicator_sources,
         dependencies: indicator_deps,
         build_by_default: false,
@@ -91,7 +91,7 @@ indicator_env.set('PULSE_SERVER', 'unix:/nonexistent')
 # Alone, as it owns names on the bus that the other test looks for
 test('indicator', executable(
         'test-indicator',
-        'IndicatorTest.vala', 'FakePulse.vala', 'fakepulse.c',
+        'IndicatorTest.vala', 'PrivateBus.vala', 'FakePulse.vala', 'fakepulse.c',
         indicator_sources,
         dependencies: indicator_deps,
         build_by_default: false,
