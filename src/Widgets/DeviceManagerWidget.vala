@@ -74,23 +74,47 @@ public class Sound.Widgets.DeviceManagerWidget : Gtk.Box {
         var device_item = new DeviceItem (device, row);
         device_list.append (device_item);
 
-        device_item.activated.connect (() => {
-            pam.set_default_device.begin (device);
-            update_preferred_devices (device);
-        });
-
-        device.removed.connect (() => {
-            device_list.remove (device_item);
-            update_showable ();
-        });
-
-        device.defaulted.connect (() => {
-            device_item.set_default ();
-            update_preferred_devices (device);
-            update_showable ();
-        });
+        // Methods, not closures: device and row would hold each other, and unplugged devices would never be freed
+        device_item.activated.connect (on_item_activated);
+        device.removed.connect (on_device_removed);
+        device.defaulted.connect (on_device_defaulted);
 
         update_showable ();
+    }
+
+    private void on_item_activated (DeviceItem item) {
+        pam.set_default_device.begin (item.device);
+        update_preferred_devices (item.device);
+    }
+
+    private DeviceItem? item_of (Device device) {
+        for (var i = 0; device_list.get_row_at_index (i) != null; i++) {
+            var item = (DeviceItem) device_list.get_row_at_index (i);
+            if (item.device == device) {
+                return item;
+            }
+        }
+
+        return null;
+    }
+
+    private void on_device_removed (Device device) {
+        var item = item_of (device);
+        if (item != null) {
+            device.removed.disconnect (on_device_removed);
+            device.defaulted.disconnect (on_device_defaulted);
+            device_list.remove (item);
+            update_showable ();
+        }
+    }
+
+    private void on_device_defaulted (Device device) {
+        var item = item_of (device);
+        if (item != null) {
+            item.set_default ();
+            update_preferred_devices (device);
+            update_showable ();
+        }
     }
 
     /**

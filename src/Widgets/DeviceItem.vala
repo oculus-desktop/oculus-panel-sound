@@ -9,13 +9,16 @@ public class Sound.Widgets.DeviceItem : Gtk.ListBoxRow {
     public signal void activated ();
 
     public Sound.Device device { get; construct; }
-    public Gtk.ListBoxRow? row { get; construct; }
 
     private bool is_priority;
     private Gtk.CheckButton radio_button;
 
     public DeviceItem (Device device, Gtk.ListBoxRow? row) {
-        Object (device: device, row: row);
+        Object (device: device);
+        // Not kept: a row holding the first one would keep it after its device is unplugged
+        if (row != null) {
+            radio_button.set_group (((DeviceItem) row).radio_button);
+        }
     }
 
     class construct {
@@ -43,25 +46,23 @@ public class Sound.Widgets.DeviceItem : Gtk.ListBoxRow {
             hexpand = true
         };
 
-        if (row != null) {
-            var item = (DeviceItem) row;
-            radio_button.set_group (item.radio_button);
-        }
-
         child = radio_button;
 
         selectable = false;
         visible = false;
 
-        radio_button.toggled.connect (() => {
-            if (radio_button.active) {
-                activated ();
-            }
-            update_visible (radio_button.active);
-        });
+        // A method, not a closure holding this row, which owns the button
+        radio_button.toggled.connect (on_toggled);
 
         is_priority = device.is_priority;
         update_visible (device.is_default);
+    }
+
+    private void on_toggled () {
+        if (radio_button.active) {
+            activated ();
+        }
+        update_visible (radio_button.active);
     }
 
     public void set_default () {

@@ -541,14 +541,23 @@ private static void a_headset (Gtk.Widget popover) {
     wait_for (() => input.device.is_default);
 
     var device = output.device;
+    var freed = 0;
+    output.weak_ref (() => freed++);
+    input.weak_ref (() => freed++);
+    output = null;
+    input = null;
+    input = item_for (popover, "headset-input");
+    var input_device = input.device;
+    input = null;
     Fake.event (SOURCE, REMOVE, 6);
-    wait_for (() => input.device.source_name == null);
+    wait_for (() => input_device.source_name == null);
     Fake.event (SINK, REMOVE, 5);
     wait_for (() => device.sink_name == null);
     assert_null (device.card_sink_name);
     Fake.event (CARD, REMOVE, 1);
     wait_for (() => item_for (popover, "headset-output") == null);
     assert_null (item_for (popover, "headset-input"));
+    wait_for (() => freed == 2);
 
     // An unplugged port is taken off the list
     Fake.port (0, "analog-output-headphones", "Headphones", false, false, 90, DUPLEX + "=65", "headphone");
