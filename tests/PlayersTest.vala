@@ -252,6 +252,50 @@ static void player () {
     window.destroy ();
 }
 
+// A player that takes calls and never answers does not hold up the panel, or the other players
+static void hung_player () {
+    var context = new MainContext (); // never run
+    DBusConnection hung;
+    var app = new FakeApp ();
+    var fake = new FakePlayer ();
+    fake.metadata = track ("Stuck", "Nobody");
+    try {
+        hung = new DBusConnection.for_address_sync (
+            BusType.SESSION.get_address_sync (),
+            DBusConnectionFlags.AUTHENTICATION_CLIENT | DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+        );
+        context.push_thread_default ();
+        hung.register_object ("/org/mpris/MediaPlayer2", app);
+        hung.register_object ("/org/mpris/MediaPlayer2", fake);
+        context.pop_thread_default ();
+        hung.call_sync ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+                        new Variant ("(su)", "org.mpris.MediaPlayer2.hung", 0), null, DBusCallFlags.NONE, -1);
+    } catch (Error e) {
+        error (e.message);
+    }
+
+    var good = new FakePlayer ();
+    good.metadata = track ("Still Here", "Singer");
+    var service = new Service ("org.mpris.MediaPlayer2.good", "/org/mpris/MediaPlayer2", new FakeApp (), good);
+
+    var started = get_monotonic_time ();
+    var list = new Sound.Widgets.PlayerList ();
+    var window = new Gtk.Window () { child = list, default_width = 400 };
+    window.present ();
+    wait_for (() => shows (list, "Still Here"));
+    assert_true (get_monotonic_time () - started < 5 * TimeSpan.SECOND);
+    assert_cmpint (all (list, typeof (Sound.Widgets.PlayerRow)).length, EQ, 1);
+
+    service.quit ();
+    try {
+        hung.close_sync ();
+    } catch (Error e) {
+        error (e.message);
+    }
+    wait_for (() => all (list, typeof (Sound.Widgets.PlayerRow)).length == 0);
+    window.destroy ();
+}
+
 static void default_player () {
     Sound.Indicator.settings.set_strv ("last-title-info", { "fake-player.desktop", "Old Song", "Old Singer", "" });
     var info = new DesktopAppInfo ("fake-player.desktop");
@@ -368,6 +412,7 @@ public static int main (string[] args) {
     assert_nonnull (indicator_class);
     Test.add_func ("/player", player);
     Test.add_func ("/player/default", default_player);
+    Test.add_func ("/player/hung", hung_player);
     Test.add_func ("/casting", casting);
     Test.add_func ("/panel-icon", panel_icon);
     Test.add_func ("/volume-scale", volume_scale);

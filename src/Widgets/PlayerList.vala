@@ -29,6 +29,8 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
     private Services.DBusImpl impl;
     /* Players that have appeared on the bus but don't have a row yet */
     private HashTable<string,uint> pending;
+    /* Players being connected to */
+    private GenericSet<string> connecting;
     private uint layout_id = 0;
 
     private Gtk.Box rows;
@@ -37,6 +39,7 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
         ifaces = new HashTable<string,PlayerRow> (str_hash, str_equal);
 
         pending = new HashTable<string,uint> (str_hash, str_equal);
+        connecting = new GenericSet<string> (str_hash, str_equal);
 
         rows = new Gtk.Box (VERTICAL, 0);
 
@@ -45,7 +48,7 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
         margin_bottom = 3;
 
         Idle.add (() => {
-            setup_dbus ();
+            setup_dbus.begin ();
             return false;
         });
 
@@ -234,6 +237,8 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
     }
 
     private void cancel_pending (string name) {
+        connecting.remove (name);
+
         var id = pending[name];
         if (id != 0) {
             Source.remove (id);
@@ -242,53 +247,60 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
     }
 
     /**
-     * Do basic dbus initialisation
+     * Do basic dbus initialisation. Nothing here waits on a player: this is the panel's main loop, and a player that
+     * does not answer would freeze it.
      */
-    public void setup_dbus () {
+    public async void setup_dbus () {
         try {
-            impl = Bus.get_proxy_sync (BusType.SESSION, "org.freedesktop.DBus", "/org/freedesktop/DBus");
-            var names = impl.list_names ();
-
-            /* Search for existing players (launched prior to our start) */
-            foreach (var name in names) {
-                if (name.has_prefix ("org.mpris.MediaPlayer2.") && !is_known (name)) {
-                    var iface = new_iface (name);
-                    if (iface != null) {
-                        add_iface (name, iface);
-                    }
-                }
-            }
+            impl = yield Bus.get_proxy (BusType.SESSION, "org.freedesktop.DBus", "/org/freedesktop/DBus");
 
             /* Also check for new mpris clients coming up while we're up */
-            impl.name_owner_changed.connect ((n, o, ne) => {
-                if (!n.has_prefix ("org.mpris.MediaPlayer2.")) {
-                    return;
+            impl.name_owner_changed.connect (on_name_owner_changed);
+
+            /* Search for existing players (launched prior to our start) */
+            foreach (var name in yield impl.list_names ()) {
+                if (name.has_prefix ("org.mpris.MediaPlayer2.")) {
+                    add_player.begin (name);
                 }
-
-                /* A player can be gone again before its row was added */
-                cancel_pending (n);
-
-                if (o != "") {
-                    destroy_iface (n);
-                } else {
-                    // delay the sync because otherwise the dbus properties are not yet intialized!
-                    pending[n] = Timeout.add (100, () => {
-                        pending.remove (n);
-
-                        if (!is_known (n)) {
-                            var iface = new_iface (n);
-                            if (iface != null) {
-                                add_iface (n, iface);
-                            }
-                        }
-
-                        return Source.REMOVE;
-                    });
-                }
-            });
+            }
         } catch (Error e) {
             warning ("Failed to initialise dbus: %s", e.message);
         }
+    }
+
+    private void on_name_owner_changed (string name, string old_owner, string new_owner) {
+        if (!name.has_prefix ("org.mpris.MediaPlayer2.")) {
+            return;
+        }
+
+        /* A player can be gone again before its row was added */
+        cancel_pending (name);
+
+        if (old_owner != "") {
+            destroy_iface (name);
+        } else {
+            // delay the sync because otherwise the dbus properties are not yet intialized!
+            pending[name] = Timeout.add (100, () => {
+                pending.remove (name);
+                add_player.begin (name);
+                return Source.REMOVE;
+            });
+        }
+    }
+
+    private async void add_player (string name) {
+        if (is_known (name)) {
+            return;
+        }
+
+        connecting.add (name);
+        var iface = yield new_iface (name);
+        // Gone meanwhile, or another name of the same player got there first
+        if (!connecting.remove (name) || is_known (name) || iface == null) {
+            return;
+        }
+
+        add_iface (name, iface);
     }
 
     /**
@@ -298,25 +310,24 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
      * @param busname The busname to instaniate ifaces from
      * @return a new MprisClient, or null if errors occurred.
      */
-    public Services.MprisClient? new_iface (string busname) {
-        Services.PlayerIface? play = null;
-        Services.MprisClient? cl = null;
-        Services.DbusPropIface? prop = null;
-
+    private async Services.MprisClient? new_iface (string busname) {
         try {
-            play = Bus.get_proxy_sync (BusType.SESSION, busname, "/org/mpris/MediaPlayer2");
+            Services.PlayerIface play = yield Bus.get_proxy (BusType.SESSION, busname, "/org/mpris/MediaPlayer2");
+            Services.DbusPropIface prop = yield Bus.get_proxy (BusType.SESSION, busname, "/org/mpris/MediaPlayer2");
+
+            var proxy = (DBusProxy) play;
+            // It did not answer: reading anything from it would wait on it again
+            if (proxy.get_cached_property_names () == null) {
+                message ("%s does not answer", busname);
+                return null;
+            }
+
+            // What is not cached is still read while the panel waits, so only briefly
+            proxy.g_default_timeout = 1000;
+            return new Services.MprisClient (play, prop);
         } catch (Error e) {
             message (e.message);
             return null;
         }
-        try {
-            prop = Bus.get_proxy_sync (BusType.SESSION, busname, "/org/mpris/MediaPlayer2");
-        } catch (Error e) {
-            message (e.message);
-            return null;
-        }
-        cl = new Services.MprisClient (play, prop);
-
-        return cl;
     }
 }
