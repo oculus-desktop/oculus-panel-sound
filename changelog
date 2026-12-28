@@ -1,0 +1,56 @@
+* Mon Dec 28 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-11
+- perf: no blocking calls to players, Bluetooth, gala or the sound server
+
+* Sun Dec 27 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-10
+- fix: free the rows of unplugged sound devices
+- fix: do not let an unresponsive media player freeze the panel
+
+* Sat Dec 26 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-9
+- fix: do not read the title of a Bluetooth track that has none
+
+* Fri Dec 25 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-8
+- test: run on a GTestDBus bus of each test's own, with a stand-in portal
+- test: cover the indicator against stand-ins; keep the panel icon in step with the slider
+
+* Fri Dec 25 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-7
+- ci: release from a green main
+- test: cover the player rows, casting row and panel icon against fake services; run tests in CI
+
+* Tue Dec 22 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-6
+- Show what is casting in the sound indicator
+
+* Fri Dec 18 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-5
+- Sound indicator: seeking, shuffle and repeat, per-player volume, album and app name, compact idle players
+- Players that have quit no longer stay in the popover
+- Merge upstream elementary changes: throttle panel icon state changes
+
+* Tue Dec 15 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-4
+- Load the indicator stylesheet from the resource path the plugin registers
+
+* Fri Dec 11 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-3
+- Merge upstream elementary changes of 2026-12-11: release notes and translations
+
+* Wed Dec 09 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-2
+- Merge upstream elementary changes of 2026-12-09: release notes and translations
+
+* Sat Dec 05 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 27.0-1
+- Oculus Desktop 27.0: version and tag 27.0-1 (upstream base 8.0.3); app IDs are com.oculusdesktop.*
+
+* Fri Dec 04 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 8.0.3-6
+- Ship the upstream license text with the package
+
+* Fri Dec 04 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 8.0.3-5
+- AppStream metadata: drop the stock screenshots that still show elementary OS or an empty state
+
+* Fri Dec 04 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 8.0.3-4
+- AppStream metadata: serve screenshots from the Oculus repository and drop upstream issue links from release notes
+
+* Fri Dec 04 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 8.0.3-3
+- AppStream metadata: developer is the Oculus Desktop Project, crediting upstream work by elementary, Inc.
+
+* Fri Dec 04 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 8.0.3-2
+- AppStream metadata: drop elementary.io donation/translate/contact links; point homepage, help and bug tracker at Oculus Desktop
+
+* Thu Dec 03 2026 Oculus Desktop <noreply@oculus-desktop.invalid> - 8.0.3-1
+- Initial package from tag 8.0.3
+

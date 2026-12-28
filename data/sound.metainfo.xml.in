@@ -15,11 +15,6 @@
   </description>
   <icon type="stock">preferences-desktop-sound</icon>
 
-  <screenshots>
-    <screenshot type="default">
-      <image>https://raw.githubusercontent.com/oculus-desktop/oculus-panel-sound/HEAD/data/screenshot.png</image>
-    </screenshot>
-  </screenshots>
 
   <url type="bugtracker">https://github.com/oculus-desktop/os-image/issues</url>
   <url type="help">https://oculusdesktop.com/help</url>
