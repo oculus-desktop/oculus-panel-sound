@@ -62,6 +62,9 @@ shared_module(
     'src/Services/Device.vala',
     'src/Services/MediaPlayer.vala',
     'src/Services/ShellKeyGrabber.vala',
+    'src/Services/ArtLoader.vala',
+    'src/Services/OsdNotification.vala',
+    'src/Services/EventSounds.vala',
     gresource,
     dependencies: [
         dependency('glib-2.0'),
@@ -73,7 +76,7 @@ shared_module(
         dependency('gtk4-wayland'),
         dependency('libpulse'),
         dependency('libpulse-mainloop-glib'),
-        dependency('libnotify'),
+        meson.get_compiler('vala').find_library('posix'),
         dependency('libcanberra'),
         meson.get_compiler('vala').find_library('libpulse-ext', dirs: join_paths(meson.source_root(), 'vapi')),
         wingpanel_dep

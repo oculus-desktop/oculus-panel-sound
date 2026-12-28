@@ -31,11 +31,13 @@ public class Sound.Indicator : Wingpanel.Indicator {
     private Widgets.Scale mic_scale;
     private Widgets.DeviceManagerWidget output_device_manager;
     private Widgets.DeviceManagerWidget input_device_manager;
-    private Notify.Notification? notification;
+    private Services.OsdNotification notification;
+    private Services.EventSounds event_sounds;
+    private bool grabbing = false;
+    private bool grab_again = false;
     private Services.VolumeControlPulse volume_control;
 
     private ShellKeyGrabber? key_grabber = null;
-    private ulong key_grabber_id = 0;
     private Gee.HashMultiMap<string, uint> saved_action_ids = new Gee.HashMultiMap<string, uint> ();
 
     private bool open = false;
@@ -43,8 +45,6 @@ public class Sound.Indicator : Wingpanel.Indicator {
     private uint sound_was_blocked_timeout_id;
 
     private double max_volume = 1.0;
-
-    private unowned Canberra.Context? ca_context = null;
 
     /* Smooth scrolling support */
     private double total_x_delta = 0;
@@ -115,7 +115,9 @@ public class Sound.Indicator : Wingpanel.Indicator {
             direction = INPUT
         };
 
-        Notify.init ("wingpanel-indicator-sound");
+        notification = new Services.OsdNotification ();
+        /* The server plays the sound of a notification; without one it is played here */
+        notification.failed.connect (play_volume_change_sound);
 
         var locale = Intl.setlocale (LocaleCategory.MESSAGES, null);
 
@@ -134,20 +136,21 @@ public class Sound.Indicator : Wingpanel.Indicator {
 
         mic_scale = new Widgets.Scale (mic_adjustment);
 
-        ca_context = CanberraGtk4.context_get ();
-        ca_context.change_props (Canberra.PROP_APPLICATION_NAME, "indicator-sound",
-                                 Canberra.PROP_APPLICATION_ID, "wingpanel-indicator-sound",
-                                 Canberra.PROP_APPLICATION_NAME, "start-here",
-                                 Canberra.PROP_APPLICATION_LANGUAGE, locale,
-                                 null);
-        ca_context.open ();
+        unowned var canberra = CanberraGtk4.context_get ();
+        canberra.change_props (Canberra.PROP_APPLICATION_NAME, "indicator-sound",
+                               Canberra.PROP_APPLICATION_ID, "wingpanel-indicator-sound",
+                               Canberra.PROP_APPLICATION_NAME, "start-here",
+                               Canberra.PROP_APPLICATION_LANGUAGE, locale,
+                               null);
+        event_sounds = new Services.EventSounds (canberra);
 
         Bus.get_proxy.begin<ShellKeyGrabber> (
             BusType.SESSION, "org.gnome.Shell", "/org/gnome/Shell", NONE, null,
             (obj, res) => {
                 try {
                     key_grabber = Bus.get_proxy.end<ShellKeyGrabber> (res);
-                    setup_grabs ();
+                    key_grabber.accelerator_activated.connect (on_accelerator_activated);
+                    update_grabs.begin ();
                 } catch (Error e) {
                     critical (e.message);
                     key_grabber = null;
@@ -161,8 +164,7 @@ public class Sound.Indicator : Wingpanel.Indicator {
                 case "volume-down":
                 case "volume-mute":
                     if (key_grabber != null) {
-                        ungrab_keybindings ();
-                        setup_grabs ();
+                        update_grabs.begin ();
                     }
 
                     break;
@@ -177,17 +179,37 @@ public class Sound.Indicator : Wingpanel.Indicator {
         volume_control.bind_property ("is-listening", display_widget, "show-mic", SYNC_CREATE);
     }
 
-    private void ungrab_keybindings () requires (key_grabber != null) {
-        var actions = saved_action_ids.get_values ().to_array ();
+    /* The keys may change while the shell is still answering; one of these runs at a time and ends with the latest */
+    private async void update_grabs () requires (key_grabber != null) {
+        if (grabbing) {
+            grab_again = true;
+            return;
+        }
 
+        grabbing = true;
+        do {
+            grab_again = false;
+            yield ungrab_keybindings ();
+            yield setup_grabs ();
+        } while (grab_again);
+        grabbing = false;
+    }
+
+    private async void ungrab_keybindings () {
+        var actions = saved_action_ids.get_values ().to_array ();
+        if (actions.length == 0) {
+            return;
+        }
+
+        saved_action_ids.clear ();
         try {
-            key_grabber.ungrab_accelerators (actions);
+            yield key_grabber.ungrab_accelerators (actions);
         } catch (Error e) {
             critical ("Couldn't ungrab accelerators: %s", e.message);
         }
     }
 
-    private void setup_grabs () requires (key_grabber != null) {
+    private async void setup_grabs () {
         Accelerator[] accelerators = {};
 
         var volume_up_keybindings = settings.get_strv ("volume-up");
@@ -219,7 +241,7 @@ public class Sound.Indicator : Wingpanel.Indicator {
 
         uint[] action_ids;
         try {
-            action_ids = key_grabber.grab_accelerators (accelerators);
+            action_ids = yield grab_accelerators (key_grabber, accelerators);
         } catch (Error e) {
             critical (e.message);
             return;
@@ -234,8 +256,6 @@ public class Sound.Indicator : Wingpanel.Indicator {
                 saved_action_ids.@set ("volume-mute", action_ids[i]);
             }
         }
-
-        key_grabber_id = key_grabber.accelerator_activated.connect (on_accelerator_activated);
     }
 
     private void on_accelerator_activated (uint action, GLib.HashTable<string, GLib.Variant> parameters_dict) {
@@ -601,20 +621,12 @@ public class Sound.Indicator : Wingpanel.Indicator {
 
         mpris.update_default_player ();
 
-        if (notification != null) {
-            try {
-                notification.close ();
-            } catch (Error e) {
-                warning ("Unable to close sound notification: %s", e.message);
-            }
-
-            notification = null;
-        }
+        notification.close ();
     }
 
     public override void closed () {
         open = false;
-        notification = null;
+        notification.forget ();
     }
 
     private void show_settings () {
@@ -634,15 +646,11 @@ public class Sound.Indicator : Wingpanel.Indicator {
         }
 
         notify_timeout_id = Timeout.add (50, () => {
-            bool notification_showing = false;
             /* Show notification if not open */
             if (!open) {
-                notification_showing = show_notification (is_mic);
-            }
-
-            /* If open or no notification shown, just play sound */
-            /* TODO: Should this be suppressed if mic is on? */
-            if (!notification_showing) {
+                show_notification (is_mic);
+            } else {
+                /* TODO: Should this be suppressed if mic is on? */
                 play_volume_change_sound ();
             }
 
@@ -652,56 +660,28 @@ public class Sound.Indicator : Wingpanel.Indicator {
     }
 
     private void play_volume_change_sound () {
-        Canberra.Proplist props;
-        Canberra.Proplist.create (out props);
-        props.sets (Canberra.PROP_CANBERRA_CACHE_CONTROL, "volatile");
-        props.sets (Canberra.PROP_EVENT_ID, "audio-volume-change");
-        ca_context.play_full (0, props);
+        event_sounds.play ("audio-volume-change");
     }
 
     /* This also plays a sound. TODO Is there a way of suppressing this if mic is on? */
-    private bool show_notification (bool is_mic) {
-        if (notification == null) {
-            notification = new Notify.Notification ("indicator-sound", "", "audio-volume-high-symbolic");
-            notification.set_hint ("x-canonical-private-synchronous", new Variant.string ("indicator-sound"));
-        }
+    private void show_notification (bool is_mic) {
+        string icon;
+        int32 volume;
 
-        if (notification != null) {
-            string icon;
-
-            if (is_mic) {
-                if (volume_control.mic_volume <= 0 || volume_control.micMute) {
-                    icon = "microphone-sensitivity-muted-symbolic";
-                } else {
-                    icon = "audio-input-microphone-symbolic";
-                }
+        if (is_mic) {
+            if (volume_control.mic_volume <= 0 || volume_control.micMute) {
+                icon = "microphone-sensitivity-muted-symbolic";
             } else {
-                icon = get_volume_icon (volume_adjustment.get_value ());
+                icon = "audio-input-microphone-symbolic";
             }
 
-            notification.update (icon, icon, icon);
-
-            int32 volume;
-            if (is_mic) {
-                volume = (int32)Math.round (volume_control.mic_volume / max_volume * 100.0);
-            } else {
-                volume = (int32)Math.round (volume_control.volume.volume / max_volume * 100.0);
-            }
-
-            notification.set_hint ("value", new Variant.int32 (volume));
-
-            try {
-                notification.show ();
-            } catch (Error e) {
-                warning ("Unable to show sound notification: %s", e.message);
-                notification = null;
-                return false;
-            }
+            volume = (int32)Math.round (volume_control.mic_volume / max_volume * 100.0);
         } else {
-            return false;
+            icon = get_volume_icon (volume_adjustment.get_value ());
+            volume = (int32)Math.round (volume_control.volume.volume / max_volume * 100.0);
         }
 
-        return true;
+        notification.show (icon, volume);
     }
 
     private void update_tooltip () {

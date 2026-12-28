@@ -155,11 +155,16 @@ public class Sound.Widgets.DeviceManagerWidget : Gtk.Box {
         devices_revealer.reveal_child = device_list.get_row_at_index (1) != null;
     }
 
+    /* There is a list for each direction, and each device is told once, by its own */
     private void default_output_changed () {
-        pam.default_output.defaulted ();
+        if (direction == OUTPUT) {
+            pam.default_output.defaulted ();
+        }
     }
 
     private void default_input_changed () {
-        pam.default_input.defaulted ();
+        if (direction == INPUT) {
+            pam.default_input.defaulted ();
+        }
     }
 }

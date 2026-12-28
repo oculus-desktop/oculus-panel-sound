@@ -31,6 +31,7 @@ public class Sound.Services.AppStreams : Object {
     private PulseAudio.Context context;
     private Gee.HashMap<uint32, Stream> streams = new Gee.HashMap<uint32, Stream> ();
     private uint reconnect_id = 0;
+    private uint changed_id = 0;
 
     construct {
         loop = new PulseAudio.GLibMainLoop ();
@@ -61,7 +62,7 @@ public class Sound.Services.AppStreams : Object {
             case PulseAudio.Context.State.FAILED:
             case PulseAudio.Context.State.TERMINATED:
                 streams.clear ();
-                changed ();
+                queue_changed ();
 
                 if (reconnect_id == 0) {
                     reconnect_id = Timeout.add_seconds (2, () => {
@@ -80,7 +81,7 @@ public class Sound.Services.AppStreams : Object {
     private void on_event (PulseAudio.Context c, PulseAudio.Context.SubscriptionEventType type, uint32 index) {
         if ((type & PulseAudio.Context.SubscriptionEventType.TYPE_MASK) == PulseAudio.Context.SubscriptionEventType.REMOVE) {
             if (streams.unset (index)) {
-                changed ();
+                queue_changed ();
             }
         } else {
             c.get_sink_input_info (index, on_stream_info);
@@ -116,7 +117,18 @@ public class Sound.Services.AppStreams : Object {
 
         stream.names = names;
         streams[info.index] = stream;
-        changed ();
+        queue_changed ();
+    }
+
+    /* The server reports streams one by one: every listener is told once for a burst of them */
+    private void queue_changed () {
+        if (changed_id == 0) {
+            changed_id = Timeout.add (50, () => {
+                changed_id = 0;
+                changed ();
+                return Source.REMOVE;
+            });
+        }
     }
 
     private static bool matches (Stream stream, string[] ids) {

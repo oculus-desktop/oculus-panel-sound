@@ -95,6 +95,17 @@ class Service {
         ready.pop ();
     }
 
+    /* The service answers nothing for this long */
+    public void busy (uint ms) {
+        var started = new AsyncQueue<string> ();
+        context.invoke (() => {
+            started.push ("busy");
+            Thread.usleep (ms * 1000);
+            return Source.REMOVE;
+        });
+        started.pop ();
+    }
+
     public void changed (string iface, string property, Variant value) {
         var builder = new VariantBuilder (VariantType.VARDICT);
         builder.add ("{sv}", property, value);
@@ -383,13 +394,370 @@ static void volume_scale () {
     assert_cmpstr (mute.tooltip_text, EQ, "Unmute");
 }
 
+[DBus (name = "org.freedesktop.DBus.ObjectManager")]
+public class FakeBlueZ : Object {
+    public signal void interfaces_added (ObjectPath path,
+                                         HashTable<string, HashTable<string, Variant>> interfaces);
+
+    public HashTable<ObjectPath, HashTable<string, HashTable<string, Variant>>> get_managed_objects ()
+        throws DBusError, IOError {
+        return new HashTable<ObjectPath, HashTable<string, HashTable<string, Variant>>> (str_hash, str_equal);
+    }
+}
+
+[DBus (name = "org.bluez.MediaPlayer1")]
+public class FakeBlueZPlayer : Object {
+    public void pause () throws DBusError, IOError {}
+}
+
+private const uint BUSY_MS = 600;
+
+/* A player list with one player in it, on screen */
+private class Shown {
+    public FakeApp app = new FakeApp ();
+    public FakePlayer fake = new FakePlayer ();
+    public Service service;
+    public Sound.Widgets.PlayerList list;
+    public Gtk.Window window;
+    public Sound.Widgets.PlayerRow row;
+
+    public Shown (string? art = null, bool present = true) {
+        fake.metadata = track ("First Song", "Singer");
+        if (art != null) {
+            var data = fake.metadata;
+            data["mpris:artUrl"] = new Variant.string (art);
+        }
+        service = new Service ("org.mpris.MediaPlayer2.fake", "/org/mpris/MediaPlayer2", app, fake);
+        list = new Sound.Widgets.PlayerList ();
+        window = new Gtk.Window () { child = list, default_width = 400 };
+        if (present) {
+            window.present ();
+        }
+        wait_for (() => all (list, typeof (Sound.Widgets.PlayerRow)).length == 1);
+        row = (Sound.Widgets.PlayerRow) all (list, typeof (Sound.Widgets.PlayerRow))[0];
+        wait_for (() => shows (row, "First Song"));
+    }
+
+    public void close () {
+        service.quit ();
+        wait_for (() => all (list, typeof (Sound.Widgets.PlayerRow)).length == 0);
+        window.destroy ();
+    }
+}
+
+static void settle (uint ms = 300) {
+    var end = get_monotonic_time () + ms * TimeSpan.MILLISECOND;
+    wait_for (() => get_monotonic_time () > end);
+}
+
+static void stall_pause_all () {
+    var shown = new Shown ();
+    settle ();
+    shown.service.busy (BUSY_MS);
+    var stall = new Test.Stall ();
+    shown.list.pause_all ();
+    assert_true (stall.finish (BUSY_MS + 200) < Test.Stall.LIMIT_MS);
+    assert_cmpstr (next_call (shown.fake.calls), EQ, "Pause");
+    shown.close ();
+}
+
+static void stall_streams () {
+    var shown = new Shown ();
+    settle ();
+    shown.service.busy (BUSY_MS);
+    var stall = new Test.Stall ();
+    Sound.Services.AppStreams.get_default ().changed ();
+    assert_true (stall.finish (BUSY_MS + 200) < Test.Stall.LIMIT_MS);
+    shown.close ();
+}
+
+static void stall_raise () {
+    var shown = new Shown ();
+    settle ();
+    var titles = all (shown.row, typeof (Gtk.Grid))[0];
+    var controllers = titles.observe_controllers ();
+    Gtk.GestureClick? click = null;
+    for (uint i = 0; i < controllers.get_n_items (); i++) {
+        if (controllers.get_item (i) is Gtk.GestureClick) {
+            click = (Gtk.GestureClick) controllers.get_item (i);
+        }
+    }
+    shown.service.busy (BUSY_MS);
+    var stall = new Test.Stall ();
+    click.released (1, 0, 0);
+    assert_true (stall.finish (BUSY_MS + 200) < Test.Stall.LIMIT_MS);
+    shown.close ();
+}
+
+/* The phone starting to play pauses the default player, which may not be answering */
+static void stall_phone_takes_over () {
+    Sound.Indicator.settings.set_strv ("last-title-info", {});
+    var bluez = new BlueZ ();
+    var list = new Sound.Widgets.PlayerList ();
+    var window = new Gtk.Window () { child = list, default_width = 400 };
+    window.present ();
+    list.update_default_player ();
+    wait_for (() => shows (list, "Fake Player App"));
+
+    var fake = new FakePlayer ();
+    fake.status = "Playing";
+    fake.metadata = track ("First Song", "Singer");
+    var service = new Service ("org.mpris.MediaPlayer2.fake", "/org/mpris/MediaPlayer2", new FakeApp (), fake);
+    wait_for (() => shows (list, "First Song"));
+    bluez.appear (true);
+    wait_for (() => shows (list, "Car Stereo"));
+    settle ();
+
+    service.busy (BUSY_MS);
+    var stall = new Test.Stall ();
+    list.object_manager.media_player_status_changed ("playing", "", "");
+    assert_true (stall.finish (BUSY_MS + 200) < Test.Stall.LIMIT_MS);
+    assert_cmpstr (next_call (fake.calls), EQ, "PlayPause");
+    bluez.quit ();
+    service.quit ();
+    window.destroy ();
+}
+
+private class BlueZ {
+    private FakeBlueZ manager = new FakeBlueZ ();
+    private FakeBlueZPlayer player = new FakeBlueZPlayer ();
+    private DBusConnection connection;
+    private MainContext context = new MainContext ();
+    private MainLoop loop;
+    private Thread<void> thread;
+
+    public BlueZ () {
+        loop = new MainLoop (context);
+        var ready = new AsyncQueue<string> ();
+        thread = new Thread<void> ("bluez", () => {
+            context.push_thread_default ();
+            try {
+                connection = new DBusConnection.for_address_sync (
+                    BusType.SESSION.get_address_sync (),
+                    DBusConnectionFlags.AUTHENTICATION_CLIENT | DBusConnectionFlags.MESSAGE_BUS_CONNECTION);
+                connection.register_object ("/", manager);
+                connection.register_object ("/org/bluez/hci0/dev_1/player0", player);
+                connection.call_sync ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                      "RequestName", new Variant ("(su)", "org.bluez", 0), null,
+                                      DBusCallFlags.NONE, -1);
+            } catch (Error e) {
+                error (e.message);
+            }
+            ready.push ("ready");
+            loop.run ();
+            context.pop_thread_default ();
+        });
+        ready.pop ();
+    }
+
+    /* A phone's player; without the icon that BlueZ leaves out for some devices */
+    public void appear (bool with_icon) {
+        var device_properties = new HashTable<string, Variant> (str_hash, str_equal);
+        device_properties["Name"] = "Car Stereo";
+        if (with_icon) {
+            device_properties["Icon"] = "phone";
+        }
+        var device = new HashTable<string, HashTable<string, Variant>> (str_hash, str_equal);
+        device["org.bluez.Device1"] = device_properties;
+        var player_properties = new HashTable<string, Variant> (str_hash, str_equal);
+        player_properties["Name"] = "Player";
+        player_properties["Status"] = "paused";
+        player_properties["Device"] = new ObjectPath ("/org/bluez/hci0/dev_1");
+        var media = new HashTable<string, HashTable<string, Variant>> (str_hash, str_equal);
+        media["org.bluez.MediaPlayer1"] = player_properties;
+        manager.interfaces_added (new ObjectPath ("/org/bluez/hci0/dev_1"), device);
+        manager.interfaces_added (new ObjectPath ("/org/bluez/hci0/dev_1/player0"), media);
+    }
+
+    public void busy (uint ms) {
+        var started = new AsyncQueue<string> ();
+        context.invoke (() => {
+            started.push ("busy");
+            Thread.usleep (ms * 1000);
+            return Source.REMOVE;
+        });
+        started.pop ();
+    }
+
+    public void quit () {
+        try {
+            connection.close_sync ();
+        } catch (Error e) {
+            error (e.message);
+        }
+        loop.quit ();
+        thread.join ();
+    }
+}
+
+static void stall_bluetooth_properties () {
+    var bluez = new BlueZ ();
+    var list = new Sound.Widgets.PlayerList ();
+    var window = new Gtk.Window () { child = list };
+    window.present ();
+    settle ();
+    bluez.appear (false);
+    bluez.busy (BUSY_MS);
+    var stall = new Test.Stall ();
+    assert_true (stall.finish (BUSY_MS + 200) < Test.Stall.LIMIT_MS);
+    assert_true (shows (list, "Car Stereo"));
+    bluez.quit ();
+    window.destroy ();
+}
+
+static void default_lookup () {
+    var list = new Sound.Widgets.PlayerList ();
+    list.update_default_player ();
+    // The app database is not read while the panel waits
+    assert_cmpint (all (list, typeof (Sound.Widgets.PlayerRow)).length, EQ, 0);
+    wait_for (() => all (list, typeof (Sound.Widgets.PlayerRow)).length == 1);
+}
+
+static string cover (string name, int size) {
+    var path = Path.build_filename (Environment.get_variable ("XDG_DATA_HOME"), name);
+    var pixbuf = new Gdk.Pixbuf (Gdk.Colorspace.RGB, false, 8, size, size);
+    pixbuf.fill (0x3366ccff);
+    try {
+        pixbuf.save (path, "png");
+        return File.new_for_path (path).get_uri ();
+    } catch (Error e) {
+        error (e.message);
+    }
+}
+
+/* The picture of a row is the first image in it */
+static Gtk.Image picture (Gtk.Widget row) {
+    return (Gtk.Image) all (row, typeof (Gtk.Image))[0];
+}
+
+static void art_size () {
+    var shown = new Shown (cover ("big.png", 2000));
+    var image = picture (shown.row);
+    wait_for (() => image.paintable is Gdk.Texture);
+    assert_cmpint (((Gdk.Texture) image.paintable).width, CompareOperator.LE, 64 * image.scale_factor);
+    shown.close ();
+}
+
+static void art_closed () {
+    var shown = new Shown (cover ("closed.png", 200), false);
+    settle ();
+    var image = picture (shown.row);
+    assert_true (image.storage_type == Gtk.ImageType.ICON_NAME || image.storage_type == Gtk.ImageType.GICON);
+    assert_false (image.gicon is FileIcon);
+    shown.window.present ();
+    wait_for (() => image.paintable is Gdk.Texture);
+    shown.close ();
+}
+
+static void art_cached () {
+    var url = cover ("same.png", 200);
+    var first = new Shown (url);
+    var image = picture (first.row);
+    wait_for (() => image.paintable is Gdk.Texture);
+    var texture = image.paintable;
+    first.close ();
+    var second = new Shown (url);
+    var again = picture (second.row);
+    wait_for (() => again.paintable is Gdk.Texture);
+    assert_true (again.paintable == texture);
+    second.close ();
+}
+
+static void set_art (Shown shown, string title, string url) {
+    var data = track (title, "Singer");
+    data["mpris:artUrl"] = new Variant.string (url);
+    shown.fake.metadata = data;
+    Variant metadata = shown.fake.metadata;
+    shown.service.changed ("org.mpris.MediaPlayer2.Player", "Metadata", metadata);
+    wait_for (() => shows (shown.row, title));
+}
+
+/* The old picture stays until the next one is ready, and goes if there turns out to be none */
+static void art_replaced () {
+    var shown = new Shown (cover ("one.png", 200));
+    var image = picture (shown.row);
+    wait_for (() => image.paintable is Gdk.Texture);
+    var first = image.paintable;
+
+    var next = cover ("two.png", 100);
+    set_art (shown, "Second Song", next);
+    assert_true (image.paintable != null);
+    wait_for (() => image.paintable is Gdk.Texture && image.paintable != first);
+
+    set_art (shown, "Third Song", "file:///nonexistent.png");
+    wait_for (() => image.paintable == null);
+
+    // A player that writes the next picture over the last one
+    var second = cover ("two.png", 40);
+    set_art (shown, "Fourth Song", second + "#again");
+    set_art (shown, "Fifth Song", second);
+    wait_for (() => image.paintable is Gdk.Texture);
+    shown.close ();
+}
+
+/* Art addresses are URIs, with what a path may hold escaped; some players put the path in as it is */
+static void art_encoded () {
+    var uri = cover ("my cover #1.png", 100);
+    assert_true ("%20" in uri);
+    var shown = new Shown (uri);
+    var image = picture (shown.row);
+    wait_for (() => image.paintable is Gdk.Texture);
+    shown.close ();
+
+    cover ("100%25 raw.png", 100);
+    var raw = "file://" + Path.build_filename (Environment.get_variable ("XDG_DATA_HOME"), "100%25 raw.png");
+    shown = new Shown (raw);
+    image = picture (shown.row);
+    wait_for (() => image.paintable is Gdk.Texture);
+    shown.close ();
+}
+
+static void cast_art () {
+    var url = cover ("cast.png", 3000);
+    var sharing = new FakeSharing ();
+    var service = new Service ("com.oculusdesktop.AudioNetwork1", "/com/oculusdesktop/AudioNetwork1", null, sharing);
+    var row = new Sound.Widgets.CastRow ();
+    var window = new Gtk.Window () { child = row };
+    window.present ();
+    wait_for (() => {
+        service.changed ("com.oculusdesktop.AudioNetwork1", "CastState", new Variant.string (
+            """{"state": "starting", "name": "TV"}"""));
+        return row.casting;
+    });
+    settle ();
+    var image = picture (row);
+    var stall = new Test.Stall ();
+    service.changed ("com.oculusdesktop.AudioNetwork1", "CastState", new Variant.string (
+        """{"state": "playing", "name": "TV", "track": {"title": "Tune", "art": "%s"}}""".printf (url)));
+    wait_for (() => image.paintable is Gdk.Texture);
+    assert_true (stall.finish (100) < Test.Stall.LIMIT_MS);
+    assert_cmpint (((Gdk.Texture) image.paintable).width, CompareOperator.LE, 48 * image.scale_factor);
+    service.quit ();
+    window.destroy ();
+}
+
+static void row_freed () {
+    var shown = new Shown (cover ("freed.png", 100));
+    settle ();
+    var freed = false;
+    shown.row.weak_ref (() => { freed = true; });
+    shown.row = null;
+    shown.service.quit ();
+    wait_for (() => all (shown.list, typeof (Sound.Widgets.PlayerRow)).length == 0);
+    settle ();
+    assert_true (freed);
+    shown.window.destroy ();
+}
+
 static void fake_player_app () throws Error {
     var apps = Path.build_filename (Environment.get_variable ("XDG_DATA_HOME"), "applications");
     DirUtils.create_with_parents (apps, 0700);
     FileUtils.set_contents (
         Path.build_filename (apps, "fake-player.desktop"),
-        "[Desktop Entry]\nType=Application\nName=Fake Player App\nExec=true\n"
+        "[Desktop Entry]\nType=Application\nName=Fake Player App\nExec=true\nMimeType=audio/x-vorbis+ogg;\n"
     );
+    FileUtils.set_contents (Path.build_filename (apps, "mimeapps.list"),
+                            "[Default Applications]\naudio/x-vorbis+ogg=fake-player.desktop\n");
 }
 
 public static int main (string[] args) {
@@ -404,17 +772,30 @@ public static int main (string[] args) {
     if (!Gtk.init_check ()) {
         return 77;
     }
-    Test.init (ref args);
+    GLib.Test.init (ref args);
     Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR | LogLevelFlags.LEVEL_CRITICAL);
     Granite.init ();
     // The rows use the indicator's settings, which exist once its class does
     var indicator_class = typeof (Sound.Indicator).class_ref ();
     assert_nonnull (indicator_class);
-    Test.add_func ("/player", player);
-    Test.add_func ("/player/default", default_player);
-    Test.add_func ("/player/hung", hung_player);
-    Test.add_func ("/casting", casting);
-    Test.add_func ("/panel-icon", panel_icon);
-    Test.add_func ("/volume-scale", volume_scale);
-    return Test.run ();
+    GLib.Test.add_func ("/player", player);
+    GLib.Test.add_func ("/player/default", default_player);
+    GLib.Test.add_func ("/player/hung", hung_player);
+    GLib.Test.add_func ("/casting", casting);
+    GLib.Test.add_func ("/panel-icon", panel_icon);
+    GLib.Test.add_func ("/volume-scale", volume_scale);
+    GLib.Test.add_func ("/stall/pause-all", stall_pause_all);
+    GLib.Test.add_func ("/stall/streams", stall_streams);
+    GLib.Test.add_func ("/stall/raise", stall_raise);
+    GLib.Test.add_func ("/stall/phone-takes-over", stall_phone_takes_over);
+    GLib.Test.add_func ("/stall/bluetooth-properties", stall_bluetooth_properties);
+    GLib.Test.add_func ("/player/default-lookup", default_lookup);
+    GLib.Test.add_func ("/art/size", art_size);
+    GLib.Test.add_func ("/art/closed", art_closed);
+    GLib.Test.add_func ("/art/cached", art_cached);
+    GLib.Test.add_func ("/art/encoded", art_encoded);
+    GLib.Test.add_func ("/art/cast", cast_art);
+    GLib.Test.add_func ("/art/replaced", art_replaced);
+    GLib.Test.add_func ("/player/freed", row_freed);
+    return GLib.Test.run ();
 }

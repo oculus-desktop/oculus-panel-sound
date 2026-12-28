@@ -85,11 +85,20 @@ public class Sound.Services.ObjectManager : Object {
         if (iface is Sound.Services.MediaPlayer) {
             unowned Sound.Services.MediaPlayer media_player = (Sound.Services.MediaPlayer) iface;
             has_object = true;
-            var device_object = object_manager.get_object (media_player.device);
-            Sound.Services.Device cur_device = (Sound.Services.Device) device_object.get_interface ("org.bluez.Device1");
+            var name = "";
+            var icon = "";
+            var device_path = cached_property (media_player, "Device", VariantType.OBJECT_PATH);
+            if (device_path != null) {
+                var device = object_manager.get_interface (device_path.get_string (), "org.bluez.Device1");
+                if (device != null) {
+                    name = cached_string (device, "Name");
+                    icon = cached_string (device, "Icon");
+                }
+            }
+
             // Not from the track: BlueZ leaves out whatever the phone did not say
-            media_player_status = media_player.status;
-            media_player_added (media_player, cur_device.name, cur_device.icon);
+            media_player_status = cached_string (media_player, "Status");
+            media_player_added (media_player, name, icon != "" ? icon : "bluetooth");
 
             ((DBusProxy) media_player).g_properties_changed.connect ((changed, invalid) => {
                 var track = changed.lookup_value ("Track", VariantType.DICTIONARY);

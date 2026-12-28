@@ -31,6 +31,8 @@ namespace Fake {
     extern void event (int facility, int type, uint32 index);
     [CCode (cname = "fake_context_state")]
     extern void context_state (int state);
+    [CCode (cname = "fake_sound_delay")]
+    extern void sound_delay (int milliseconds);
     [CCode (cname = "fake_finish_sound")]
     extern void finish_sound ();
     [CCode (cname = "fake_record_level")]

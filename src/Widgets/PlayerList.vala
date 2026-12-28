@@ -60,25 +60,39 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
         });
 
         object_manager.media_player_removed.connect ((media_player) => {
-            debug ("Media player %s removed", media_player.name);
+            debug ("Media player %s removed", Services.cached_string (media_player, "Name"));
             remove_row (bluetooth_widget);
         });
 
         object_manager.media_player_status_changed.connect ((status, title, artist) => {
             bluetooth_widget.update_play (status, title, artist);
             if (status == "playing" && default_widget != null && default_widget.client != null
-                && default_widget.client.player.playback_status == "Playing") {
-                try {
-                    default_widget.client.player.play_pause ();
-                } catch (Error e) {
-                    critical (e.message);
-                }
+                && default_widget.client.playback_status == "Playing") {
+                default_widget.client.player.play_pause.begin ((obj, res) => {
+                    try {
+                        ((Services.PlayerIface) obj).play_pause.end (res);
+                    } catch (Error e) {
+                        warning ("Could not pause: %s", e.message);
+                    }
+                });
             }
         });
     }
 
     public void update_default_player () {
-        var new_player = AppInfo.get_default_for_type ("audio/x-vorbis+ogg", false);
+        find_default_player.begin ();
+    }
+
+    /* The app database is read from disk, so off the panel's main loop */
+    private async void find_default_player () {
+        AppInfo? new_player = null;
+        SourceFunc resume = find_default_player.callback;
+        new Thread<void> ("sound-default-player", () => {
+            new_player = AppInfo.get_default_for_type ("audio/x-vorbis+ogg", false);
+            Idle.add ((owned) resume);
+        });
+        yield;
+
         if (new_player != null && (default_player == null || new_player.get_id () != default_player.get_id ())) {
             default_player = new_player;
 
@@ -162,12 +176,14 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
     }
 
     public void pause_all () {
-        foreach (var cw in ifaces.get_values ()) {
-            try {
-                cw.client.player.pause ();
-            } catch (Error e) {
-                warning ("Could not pause: %s", e.message);
-            }
+        foreach (unowned var row in ifaces.get_values ()) {
+            row.client.player.pause.begin ((obj, res) => {
+                try {
+                    ((Services.PlayerIface) obj).pause.end (res);
+                } catch (Error e) {
+                    warning ("Could not pause: %s", e.message);
+                }
+            });
         }
     }
 
@@ -179,7 +195,7 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
      */
     private void add_iface (string name, Services.MprisClient iface) {
         if ((default_player != null) && default_widget != null
-            && (iface.player.desktop_entry == default_player.get_id ().replace (".desktop", ""))) {
+            && (iface.desktop_entry == default_player.get_id ().replace (".desktop", ""))) {
             default_widget.mpris_name = name;
             default_widget.client = iface;
             ifaces.insert (name, default_widget);
@@ -312,19 +328,19 @@ public class Sound.Widgets.PlayerList : Granite.Bin {
      */
     private async Services.MprisClient? new_iface (string busname) {
         try {
-            Services.PlayerIface play = yield Bus.get_proxy (BusType.SESSION, busname, "/org/mpris/MediaPlayer2");
-            Services.DbusPropIface prop = yield Bus.get_proxy (BusType.SESSION, busname, "/org/mpris/MediaPlayer2");
+            // What a player leaves out of its changes is fetched again without waiting
+            const DBusProxyFlags FLAGS = DBusProxyFlags.GET_INVALIDATED_PROPERTIES;
+            Services.PlayerIface play = yield Bus.get_proxy (BusType.SESSION, busname, "/org/mpris/MediaPlayer2", FLAGS);
 
-            var proxy = (DBusProxy) play;
-            // It did not answer: reading anything from it would wait on it again
-            if (proxy.get_cached_property_names () == null) {
+            // It did not answer: nothing is known about it
+            if (((DBusProxy) play).get_cached_property_names () == null) {
                 message ("%s does not answer", busname);
                 return null;
             }
 
-            // What is not cached is still read while the panel waits, so only briefly
-            proxy.g_default_timeout = 1000;
-            return new Services.MprisClient (play, prop);
+            Services.MprisIface root = yield Bus.get_proxy (BusType.SESSION, busname, "/org/mpris/MediaPlayer2", FLAGS);
+            Services.DbusPropIface prop = yield Bus.get_proxy (BusType.SESSION, busname, "/org/mpris/MediaPlayer2");
+            return new Services.MprisClient (play, root, prop);
         } catch (Error e) {
             message (e.message);
             return null;

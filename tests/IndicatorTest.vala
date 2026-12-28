@@ -642,13 +642,15 @@ private static void settings_button (Gtk.Widget popover) {
     FileUtils.remove (opened);
     var item = nth<Wingpanel.PopoverMenuItem> (popover);
     item.clicked ();
-    wait_for (() => FileUtils.test (opened, FileTest.EXISTS));
-    string uri;
-    try {
-        FileUtils.get_contents (opened, out uri);
-    } catch (Error e) {
-        error (e.message);
-    }
+    // The file is there before the address is in it
+    string uri = "";
+    wait_for (() => {
+        try {
+            return FileUtils.get_contents (opened, out uri) && uri.has_suffix ("\n");
+        } catch (Error e) {
+            return false;
+        }
+    });
     assert_cmpstr (uri.strip (), EQ, "settings://sound");
 }
 

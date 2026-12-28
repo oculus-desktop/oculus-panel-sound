@@ -42,6 +42,7 @@ public class Sound.PulseAudioManager : GLib.Object {
 
     private PulseAudio.Context context;
     private PulseAudio.GLibMainLoop loop;
+    private bool started = false;
     private bool is_ready = false;
     private uint reconnect_timer_id = 0U;
     private Gee.HashMap<string, Device> input_devices;
@@ -67,7 +68,13 @@ public class Sound.PulseAudioManager : GLib.Object {
         }
     }
 
+    /* Each device list asks for this; there is one connection */
     public void start () {
+        if (started) {
+            return;
+        }
+
+        started = true;
         reconnect_to_pulse.begin ();
     }
 
@@ -247,8 +254,6 @@ public class Sound.PulseAudioManager : GLib.Object {
                 c.subscribe (PulseAudio.Context.SubscriptionMask.SERVER |
                              PulseAudio.Context.SubscriptionMask.SINK |
                              PulseAudio.Context.SubscriptionMask.SOURCE |
-                             PulseAudio.Context.SubscriptionMask.SINK_INPUT |
-                             PulseAudio.Context.SubscriptionMask.SOURCE_OUTPUT |
                              PulseAudio.Context.SubscriptionMask.CARD);
                 context.get_server_info (server_info_callback);
                 is_ready = true;
@@ -275,8 +280,8 @@ public class Sound.PulseAudioManager : GLib.Object {
     private void subscribe_callback (PulseAudio.Context c, PulseAudio.Context.SubscriptionEventType t, uint32 index) {
         var source_type = t & PulseAudio.Context.SubscriptionEventType.FACILITY_MASK;
         switch (source_type) {
+            /* Streams are not listened for: their indexes are not those of sinks and sources */
             case PulseAudio.Context.SubscriptionEventType.SINK:
-            case PulseAudio.Context.SubscriptionEventType.SINK_INPUT:
                 var event_type = t & PulseAudio.Context.SubscriptionEventType.TYPE_MASK;
                 switch (event_type) {
                     case PulseAudio.Context.SubscriptionEventType.NEW:
@@ -336,7 +341,6 @@ public class Sound.PulseAudioManager : GLib.Object {
                 break;
 
             case PulseAudio.Context.SubscriptionEventType.SOURCE:
-            case PulseAudio.Context.SubscriptionEventType.SOURCE_OUTPUT:
                 var event_type = t & PulseAudio.Context.SubscriptionEventType.TYPE_MASK;
                 switch (event_type) {
                     case PulseAudio.Context.SubscriptionEventType.NEW:

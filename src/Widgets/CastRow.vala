@@ -18,6 +18,8 @@ public class Sound.Widgets.CastRow : Gtk.Box {
     private Gtk.Label artist_label;
     private Gtk.Label status_label;
     private string shown_art = "";
+    private string loaded_art = "";
+    private const int COVER_SIZE = 48;
 
     construct {
         orientation = VERTICAL;
@@ -25,7 +27,7 @@ public class Sound.Widgets.CastRow : Gtk.Box {
         visible = false;
 
         cover = new Gtk.Image.from_icon_name ("audio-x-generic-symbolic") {
-            pixel_size = 48,
+            pixel_size = COVER_SIZE,
             valign = CENTER
         };
         cover.add_css_class ("card");
@@ -86,6 +88,8 @@ public class Sound.Widgets.CastRow : Gtk.Box {
         append (line);
         append (new Gtk.Separator (HORIZONTAL));
 
+        map.connect (() => load_cover.begin ());
+
         stop.clicked.connect (() => {
             if (service != null) {
                 service.call.begin ("StopCast", null, DBusCallFlags.NONE, -1, null, (obj, res) => {
@@ -131,6 +135,7 @@ public class Sound.Widgets.CastRow : Gtk.Box {
             device_name = "";
             visible = false;
             shown_art = "";
+            loaded_art = "";
             return;
         }
 
@@ -180,24 +185,31 @@ public class Sound.Widgets.CastRow : Gtk.Box {
         shown_art = art;
         if (art == "") {
             cover.icon_name = "audio-x-generic-symbolic";
+            loaded_art = "";
             return;
         }
 
-        var wanted = art;
-        var file = File.new_for_uri (art);
-        file.load_contents_async.begin (null, (obj, res) => {
-            try {
-                uint8[] data;
-                file.load_contents_async.end (res, out data, null);
-                if (wanted == shown_art) {
-                    cover.paintable = Gdk.Texture.from_bytes (new Bytes (data));
-                }
-            } catch (Error e) {
-                debug ("Cover %s: %s", wanted, e.message);
-                if (wanted == shown_art) {
-                    cover.icon_name = "audio-x-generic-symbolic";
-                }
+        load_cover.begin ();
+    }
+
+    /* Read once the row can be seen, at the size it is shown */
+    private async void load_cover () {
+        if (shown_art == loaded_art || !get_mapped ()) {
+            return;
+        }
+
+        var wanted = shown_art;
+        loaded_art = wanted;
+        try {
+            var texture = yield Sound.Services.ArtLoader.load (wanted, COVER_SIZE * scale_factor, null);
+            if (wanted == shown_art) {
+                cover.paintable = texture;
             }
-        });
+        } catch (Error e) {
+            debug ("Cover %s: %s", wanted, e.message);
+            if (wanted == shown_art) {
+                cover.icon_name = "audio-x-generic-symbolic";
+            }
+        }
     }
 }

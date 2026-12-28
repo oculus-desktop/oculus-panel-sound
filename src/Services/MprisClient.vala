@@ -18,15 +18,58 @@
 
 namespace Sound.Services {
 
+/*
+ * A property as the proxy has it. The getters Vala generates ask the service, and wait, for one that is not cached,
+ * which would freeze the panel; so the interfaces declare none.
+ */
+public Variant? cached_property (Object proxy, string name, VariantType type) {
+    var value = ((DBusProxy) proxy).get_cached_property (name);
+    return value != null && value.is_of_type (type) ? value : null;
+}
+
+public string cached_string (Object proxy, string name) {
+    var value = cached_property (proxy, name, VariantType.STRING);
+    return value != null ? value.get_string () : "";
+}
+
+public bool cached_bool (Object proxy, string name) {
+    var value = cached_property (proxy, name, VariantType.BOOLEAN);
+    return value != null && value.get_boolean ();
+}
+
 /**
- * Simple wrapper to ensure vala doesn't unref our shit.
+ * A media player, as last heard from
  */
 public class MprisClient : Object {
     public PlayerIface player { construct set; get; }
+    public MprisIface root { construct set; get; }
     public DbusPropIface prop { construct set; get; }
 
-    public MprisClient (PlayerIface player, DbusPropIface prop) {
-        Object (player: player, prop: prop);
+    public string playback_status { owned get { return cached_string (player, "PlaybackStatus"); } }
+    public bool can_go_next { get { return cached_bool (player, "CanGoNext"); } }
+    public bool can_go_previous { get { return cached_bool (player, "CanGoPrevious"); } }
+    public string desktop_entry { owned get { return cached_string (root, "DesktopEntry"); } }
+    public bool can_raise { get { return cached_bool (root, "CanRaise"); } }
+
+    public HashTable<string,Variant> metadata {
+        owned get {
+            var table = new HashTable<string,Variant> (str_hash, str_equal);
+            var value = cached_property (player, "Metadata", VariantType.VARDICT);
+            if (value != null) {
+                var iter = value.iterator ();
+                string key;
+                Variant item;
+                while (iter.next ("{sv}", out key, out item)) {
+                    table[key] = item;
+                }
+            }
+
+            return table;
+        }
+    }
+
+    public MprisClient (PlayerIface player, MprisIface root, DbusPropIface prop) {
+        Object (player: player, root: root, prop: prop);
     }
 }
 
@@ -58,33 +101,20 @@ public interface DbusPropIface : Object {
  */
 [DBus (name="org.mpris.MediaPlayer2")]
 public interface MprisIface : Object {
-    public abstract void raise () throws GLib.Error;
-    public abstract bool can_raise { get; }
-    public abstract string desktop_entry { owned get; }
+    public abstract async void raise () throws GLib.Error;
 }
 
 /**
  * Interface for the org.mpris.MediaPlayer2.Player spec
- *
- * @note We cheat and inherit from MprisIface to save faffing around with two
- * iface initialisations over one
  */
 [DBus (name="org.mpris.MediaPlayer2.Player")]
-public interface PlayerIface : MprisIface {
-    public abstract void next () throws GLib.Error;
-    public abstract void previous () throws GLib.Error;
-    public abstract void pause () throws GLib.Error;
-    public abstract void play_pause () throws GLib.Error;
-    public abstract void stop () throws GLib.Error;
-    public abstract void play () throws GLib.Error;
+public interface PlayerIface : Object {
+    public abstract async void next () throws GLib.Error;
+    public abstract async void previous () throws GLib.Error;
+    public abstract async void pause () throws GLib.Error;
+    public abstract async void play_pause () throws GLib.Error;
     public abstract async void set_position (ObjectPath track_id, int64 position) throws GLib.Error;
     public signal void seeked (int64 position);
-    public abstract string playback_status { owned get; }
-    public abstract HashTable<string,Variant> metadata { owned get; }
-    public abstract bool can_go_next { get; }
-    public abstract bool can_go_previous { get; }
-    public abstract bool can_play { get; }
-    public abstract bool can_pause { get; }
 }
 
 }

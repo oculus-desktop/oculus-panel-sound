@@ -18,29 +18,11 @@
  *              Fabio Zaramella <ffabio.96.x@gmail.com>
  */
 
+/* Properties are read with cached_string (), so that nothing waits on BlueZ */
 [DBus (name = "org.bluez.MediaPlayer1")]
 public interface Sound.Services.MediaPlayer : Object {
-    public abstract void play () throws GLib.Error;
-    public abstract void pause () throws GLib.Error;
-    public abstract void stop () throws GLib.Error;
-    public abstract void next () throws GLib.Error;
-    public abstract void previous () throws GLib.Error;
-    public abstract void fast_forward () throws GLib.Error;
-    public abstract void rewind () throws GLib.Error;
-
-    public abstract string name { owned get; }
-    [DBus (name = "Type")]
-    public abstract string mediaplayer_type { owned get; }
-    public abstract string subtype { owned get; }
-    public abstract uint position { get; }
-    public abstract string status { owned get; }
-    public abstract string equalizer { owned get; set; }
-    public abstract string repeat { owned get; set; }
-    public abstract string shuffle { owned get; set; }
-    public abstract string scan { owned get; set; }
-    public abstract HashTable<string,Variant> track { owned get; }
-    public abstract GLib.ObjectPath device { owned get; }
-    public abstract bool browsable { get; }
-    public abstract bool searchable { get; }
-    public abstract GLib.ObjectPath playlist { owned get; }
+    public abstract async void play () throws GLib.Error;
+    public abstract async void pause () throws GLib.Error;
+    public abstract async void next () throws GLib.Error;
+    public abstract async void previous () throws GLib.Error;
 }

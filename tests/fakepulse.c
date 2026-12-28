@@ -67,12 +67,17 @@ static void init (void) {
     calls = g_ptr_array_new_with_free_func (g_free);
 }
 
+/* Sounds are asked for from a thread of their own */
+static GMutex calls_lock;
+
 static void record (const char *format, ...) G_GNUC_PRINTF (1, 2);
 static void record (const char *format, ...) {
     va_list args;
     init ();
     va_start (args, format);
+    g_mutex_lock (&calls_lock);
     g_ptr_array_add (calls, g_strdup_vprintf (format, args));
+    g_mutex_unlock (&calls_lock);
     va_end (args);
 }
 
@@ -81,11 +86,13 @@ static void record (const char *format, ...) {
 char *fake_take_calls (void) {
     init ();
     GString *all = g_string_new (NULL);
+    g_mutex_lock (&calls_lock);
     for (guint i = 0; i < calls->len; i++) {
         g_string_append (all, g_ptr_array_index (calls, i));
         g_string_append_c (all, '\n');
     }
     g_ptr_array_set_size (calls, 0);
+    g_mutex_unlock (&calls_lock);
     return g_string_free (all, FALSE);
 }
 
@@ -747,7 +754,19 @@ int ca_proplist_sets (ca_proplist *p, const char *key, const char *value) {
     return real (p, key, value);
 }
 
+/* How long the sound server takes to answer canberra, which waits for it */
+static int sound_delay_ms;
+void fake_sound_delay (int ms) { g_atomic_int_set (&sound_delay_ms, ms); }
+
+int ca_context_open (ca_context *c) {
+    static int (*real) (ca_context *);
+    if (!real) real = (int (*) (ca_context *)) dlsym (RTLD_NEXT, "ca_context_open");
+    g_usleep (g_atomic_int_get (&sound_delay_ms) * 1000);
+    return real (c);
+}
+
 int ca_context_play_full (ca_context *c, uint32_t id, ca_proplist *p, ca_finish_callback_t cb, void *data) {
+    g_usleep (g_atomic_int_get (&sound_delay_ms) * 1000);
     record ("play %s", (char *) g_hash_table_lookup (sound_props, CA_PROP_EVENT_ID));
     sound_context = c;
     sound_finished = cb;

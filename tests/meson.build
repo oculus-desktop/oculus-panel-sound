@@ -50,6 +50,9 @@ indicator_sources = [
     services_device,
     src / 'Services' / 'MediaPlayer.vala',
     src / 'Services' / 'ShellKeyGrabber.vala',
+    src / 'Services' / 'ArtLoader.vala',
+    src / 'Services' / 'OsdNotification.vala',
+    src / 'Services' / 'EventSounds.vala',
 ]
 
 indicator_deps = [
@@ -62,7 +65,7 @@ indicator_deps = [
     dependency('gtk4-wayland'),
     dependency('libpulse'),
     dependency('libpulse-mainloop-glib'),
-    dependency('libnotify'),
+    meson.get_compiler('vala').find_library('posix'),
     dependency('libcanberra'),
     meson.get_compiler('vala').find_library('libpulse-ext', dirs: meson.project_source_root() / 'vapi'),
     meson.get_compiler('c').find_library('dl', required: false),
@@ -71,7 +74,7 @@ indicator_deps = [
 
 test('players', executable(
         'test-players',
-        'PlayersTest.vala', 'PrivateBus.vala',
+        'PlayersTest.vala', 'PrivateBus.vala', 'Stall.vala',
         indicator_sources,
         dependencies: indicator_deps,
         build_by_default: false,
@@ -100,3 +103,21 @@ test('indicator', executable(
     depends: [test_schemas, stub_schemas],
     is_parallel: false,
 )
+
+# What must not hold up the panel, or be done twice; each in a process of its own
+stall_test = executable(
+    'test-stalls',
+    'StallTest.vala', 'PrivateBus.vala', 'FakePulse.vala', 'fakepulse.c', 'Stall.vala',
+    indicator_sources,
+    dependencies: indicator_deps,
+    build_by_default: false,
+)
+foreach name : ['pam-once', 'stream-removal', 'defaulted-once', 'device-freed', 'streams-coalesced', 'closed-rows', 'bare-player', 'closed-twice',
+                'notifications', 'grabs', 'grab-race', 'sounds']
+    test('stall-' + name, stall_test,
+        args: ['-p', '/stall/' + name],
+        env: indicator_env,
+        depends: [test_schemas, stub_schemas],
+        is_parallel: false,
+    )
+endforeach

@@ -43,10 +43,27 @@ public struct Sound.Accelerator {
 public interface Sound.ShellKeyGrabber : GLib.Object {
     public signal void accelerator_activated (uint action, GLib.HashTable<string, GLib.Variant> parameters_dict);
 
-    public abstract uint grab_accelerator (string accelerator, ActionMode mode_flags, Meta.KeyBindingFlags grab_flags) throws GLib.DBusError, GLib.IOError;
-    public abstract uint[] grab_accelerators (Accelerator[] accelerators) throws GLib.DBusError, GLib.IOError;
-    public abstract bool ungrab_accelerator (uint action) throws GLib.DBusError, GLib.IOError;
-    public abstract bool ungrab_accelerators (uint[] actions) throws GLib.DBusError, GLib.IOError;
+    public abstract async bool ungrab_accelerators (uint[] actions) throws GLib.DBusError, GLib.IOError;
     [DBus (name = "ShowOSD")]
     public abstract void show_osd (GLib.HashTable<string, GLib.Variant> parameters_dict) throws GLib.DBusError, GLib.IOError;
+}
+
+namespace Sound {
+    /* Written out by hand: Vala generates C that does not compile for an async method taking an array of structs */
+    public async uint[] grab_accelerators (ShellKeyGrabber shell, Accelerator[] accelerators) throws GLib.Error {
+        var list = new VariantBuilder (new VariantType ("a(suu)"));
+        foreach (unowned var accelerator in accelerators) {
+            list.add ("(suu)", accelerator.name, (uint) accelerator.mode_flags, (uint) accelerator.grab_flags);
+        }
+
+        var reply = yield ((DBusProxy) shell).call (
+            "GrabAccelerators", new Variant.tuple ({ list.end () }), DBusCallFlags.NONE, -1, null);
+
+        uint[] ids = {};
+        foreach (var id in reply.get_child_value (0)) {
+            ids += id.get_uint32 ();
+        }
+
+        return ids;
+    }
 }

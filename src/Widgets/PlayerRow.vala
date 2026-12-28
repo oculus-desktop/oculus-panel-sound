@@ -65,7 +65,9 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
     private Icon app_icon;
     private string identity = "";
     private string album = "";
-    private Cancellable load_remote_art_cancel;
+    private Cancellable art_cancellable;
+    /* Art that is loaded once the row can be seen */
+    private string? pending_art = null;
 
     private bool launched_by_indicator = false;
     private string app_name = _("Music player");
@@ -137,8 +139,8 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
             this.client_ = value;
             reset_player_state ();
             if (value != null) {
-                string? desktop_entry = client.player.desktop_entry;
-                if (desktop_entry != null && desktop_entry != "") {
+                var desktop_entry = client.desktop_entry;
+                if (desktop_entry != "") {
                     app_info = new DesktopAppInfo ("%s.desktop".printf (desktop_entry));
                 }
 
@@ -146,12 +148,8 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
 
                 if (launched_by_indicator) {
                     Idle.add (() => {
-                        try {
-                            launched_by_indicator = false;
-                            client.player.play_pause ();
-                        } catch (Error e) {
-                            warning ("Could not play/pause: %s", e.message);
-                        }
+                        launched_by_indicator = false;
+                        play_pause.begin ();
 
                         return false;
                     });
@@ -238,7 +236,7 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
     construct {
         app_icon = new ThemedIcon ("multimedia-audio-player");
 
-        load_remote_art_cancel = new Cancellable ();
+        art_cancellable = new Cancellable ();
 
         background = new Gtk.Image () {
             pixel_size = ICON_SIZE,
@@ -307,7 +305,12 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
         append (volume_scale);
         update_visibility ();
 
-        map.connect (update_polling);
+        map.connect (() => {
+            /* Nothing was drawn or matched up while the menu was closed */
+            update_streams ();
+            load_art.begin ();
+            update_polling ();
+        });
         unmap.connect (() => {
             pointer_down = false;
             update_polling ();
@@ -320,38 +323,7 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
 
         titles.add_controller (gesture_click);
 
-        prev_btn.clicked.connect (() => {
-            Idle.add (() => {
-                if (!Thread.supported ()) {
-                    warning ("Threading is not supported. DBus timeout could be blocking UI");
-                    try {
-                        if (mp_client == null && client.player.can_go_previous) {
-                            client.player.previous ();
-                        } else if (mp_client != null) {
-                            mp_client.previous ();
-                        }
-                    } catch (Error e) {
-                        warning ("Going to previous track probably failed (faulty MPRIS interface): %s", e.message);
-                    }
-                } else {
-                    new Thread <void*> ("wingpanel_indicator_sound_dbus_backward_thread", () => {
-                        try {
-                            if (mp_client == null) {
-                                client.player.previous ();
-                            } else if (mp_client != null) {
-                                mp_client.previous ();
-                            }
-                        } catch (Error e) {
-                            warning ("Going to previous track probably failed (faulty MPRIS interface): %s", e.message);
-                        }
-
-                        return null;
-                    });
-                }
-
-                return false;
-            });
-        });
+        prev_btn.clicked.connect (() => previous.begin ());
 
         play_btn.clicked.connect (() => {
             if (!is_running) {
@@ -369,80 +341,58 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
                 return;
             }
 
-            Idle.add (() => {
-                if (!Thread.supported ()) {
-                    warning ("Threading is not supported. DBus timeout could be blocking UI");
-                    try {
-                        if (mp_client == null) {
-                            client.player.play_pause ();
-                        } else if (mp_client != null) {
-                            if (mp_client.status == "playing") {
-                                mp_client.pause ();
-                            } else {
-                                mp_client.play ();
-                            }
-                            update_play_status ();
-                        }
-                    } catch (Error e) {
-                        warning ("Playing/Pausing probably failed (faulty MPRIS interface): %s", e.message);
-                    }
-                } else {
-                    new Thread <void*> ("wingpanel_indicator_sound_dbus_backward_thread", () => {
-                        try {
-                            if (mp_client == null) {
-                                client.player.play_pause ();
-                            } else if (mp_client != null) {
-                                if (mp_client.status == "playing") {
-                                    mp_client.pause ();
-                                } else {
-                                    mp_client.play ();
-                                }
-                                update_play_status ();
-                            }
-                        } catch (Error e) {
-                            warning ("Playing/Pausing probably failed (faulty MPRIS interface): %s", e.message);
-                        }
-
-                        return null;
-                    });
-                }
-
-                return false;
-            });
+            play_pause.begin ();
         });
 
-        next_btn.clicked.connect (() => {
-            Idle.add (() => {
-                if (!Thread.supported ()) {
-                    warning ("Threading is not supported. DBus timeout could be blocking UI");
-                    try {
-                        if (mp_client == null && client.player.can_go_next) {
-                            client.player.next ();
-                        } else if (mp_client != null) {
-                            mp_client.next ();
-                        }
-                    } catch (Error e) {
-                        warning ("Going to next track probably failed (faulty MPRIS interface): %s", e.message);
-                    }
-                } else {
-                    new Thread <void*> ("wingpanel_indicator_sound_dbus_forward_thread", () => {
-                        try {
-                            if (mp_client == null) {
-                                client.player.next ();
-                            } else if (mp_client != null) {
-                                mp_client.next ();
-                            }
-                        } catch (Error e) {
-                            warning ("Going to next track probably failed (faulty MPRIS interface): %s", e.message);
-                        }
+        next_btn.clicked.connect (() => next.begin ());
+    }
 
-                        return null;
-                    });
+    private async void previous () {
+        try {
+            if (mp_client != null) {
+                yield mp_client.previous ();
+            } else if (client != null) {
+                yield client.player.previous ();
+            }
+        } catch (Error e) {
+            warning ("Going to previous track probably failed (faulty MPRIS interface): %s", e.message);
+        }
+    }
+
+    private async void play_pause () {
+        try {
+            if (mp_client == null) {
+                if (client != null) {
+                    yield client.player.play_pause ();
                 }
+            } else if (Services.cached_string (mp_client, "Status") == "playing") {
+                yield mp_client.pause ();
+            } else {
+                yield mp_client.play ();
+            }
+        } catch (Error e) {
+            warning ("Playing/Pausing probably failed (faulty MPRIS interface): %s", e.message);
+        }
+    }
 
-                return false;
-            });
-        });
+    private async void next () {
+        try {
+            if (mp_client != null) {
+                yield mp_client.next ();
+            } else if (client != null) {
+                yield client.player.next ();
+            }
+        } catch (Error e) {
+            warning ("Going to next track probably failed (faulty MPRIS interface): %s", e.message);
+        }
+    }
+
+    private async void raise_over_dbus (Services.MprisClient source) {
+        try {
+            yield source.root.raise ();
+        } catch (Error e) {
+            warning ("Raising the player probably failed (faulty MPRIS interface): %s", e.message);
+        }
     }
 
     private void refresh_from_client () {
@@ -540,31 +490,15 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
     }
 
     private void raise_player (Gtk.GestureClick gesture, int n_press, double x, double y) {
-        try {
-            close ();
-            if (client != null && client.player.can_raise) {
-                if (!Thread.supported ()) {
-                    warning ("Threading is not supported. DBus timeout could be blocking UI");
-                    try {
-                        client.player.raise ();
-                    } catch (Error e) {
-                        warning ("Raising the player probably failed (faulty MPRIS interface): %s", e.message);
-                    }
-                } else {
-                    new Thread <void*> ("wingpanel_indicator_sound_dbus_backward_thread", () => {
-                        try {
-                            client.player.raise ();
-                        } catch (Error e) {
-                            warning ("Raising the player probably failed (faulty MPRIS interface): %s", e.message);
-                        }
-                        return null;
-                      });
-                }
-            } else if (app_info != null) {
+        close ();
+        if (client != null && client.can_raise) {
+            raise_over_dbus.begin (client);
+        } else if (app_info != null) {
+            try {
                 app_info.launch (null, null);
+            } catch (Error e) {
+                warning ("Could not launch player: %s", e.message);
             }
-        } catch (Error e) {
-            warning ("Could not launch player");
         }
 
         gesture.set_state (CLAIMED);
@@ -579,10 +513,11 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
             return;
         }
 
-        set_playing (client.player.playback_status == "Playing");
+        var status = client.playback_status;
+        set_playing (status == "Playing");
         refresh_position.begin ();
 
-        if (client.player.playback_status == "Playing") {
+        if (status == "Playing") {
             play_btn.icon_name = "media-playback-pause-symbolic";
         } else {
             play_btn.icon_name = "media-playback-start-symbolic";
@@ -593,7 +528,7 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
          * hide it since it offers no value to display it. This applies for web
          * browsers, but in theory any app could have temporary MPRIS playback.
          */
-        if (client.player.playback_status == "Stopped" && app_info == null) {
+        if (status == "Stopped" && app_info == null) {
             visible = false;
         } else {
             visible = true;
@@ -609,8 +544,8 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
         }
 
         if (mp_client == null) {
-            prev_btn.sensitive = client.player.can_go_previous;
-            next_btn.sensitive = client.player.can_go_next;
+            prev_btn.sensitive = client.can_go_previous;
+            next_btn.sensitive = client.can_go_next;
         } else {
             prev_btn.sensitive = true;
             next_btn.sensitive = true;
@@ -622,66 +557,41 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
      */
     private void update_art (string uri) {
         /* A download for the previous track must not replace this art */
-        load_remote_art_cancel.cancel ();
-        load_remote_art_cancel = new Cancellable ();
+        cancel_art ();
 
         if (!uri.has_prefix ("file://") && !uri.has_prefix ("http")) {
             show_app_icon ();
             return;
         }
 
-        if (uri.has_prefix ("file://")) {
-            string fname = uri.split ("file://")[1];
-
-            /**
-            * For some MPRIS sources, e.g. flatpak based Chromium, we can see strange file uri like "file:///tmp/.com.google.Chrome.{Hash}",
-            * but files being stored in users runtime directory, and we should handle it properly to display albumArt.
-            * According to MPRIS spec (https://specifications.freedesktop.org/mpris-spec/latest/#Bus-Name-Policy)
-            * we wont get actual app name, because chrome developers set it to `chromium` as DBUS name,
-            * e.g. 'org.mpris.MediaPlayer2.chromium.instance33959'. But it has no connection to actual app name and files folder.
-            *
-            * Tested version of Chrom(e/ium): 129.0.6668.100
-            * One of possible solutions: to use RegExp.
-            *
-            * To be reviewed in future.
-            */
-            if (! FileUtils.test (fname, FileTest.EXISTS)) {
-                string folder_pattern = "^(/tmp/.)(?<appName>([a-zA-Z]*[.]){2}([a-zA-Z]*)).*$";
-                Regex temp_regex = new Regex (folder_pattern);
-                MatchInfo regex_match;
-                if (temp_regex.match (fname, 0, out regex_match)) {
-                    var app_name = regex_match.fetch_named ("appName");
-
-                    fname = Path.build_path (Path.DIR_SEPARATOR_S, GLib.Environment.get_user_runtime_dir (), ".flatpak", app_name, fname);
-                }
-            }
-
-            if (!FileUtils.test (fname, FileTest.EXISTS)) {
-                show_app_icon ();
-                return;
-            }
-
-            background.gicon = new FileIcon (File.new_for_path (fname));
-            background.get_style_context ().set_scale (1);
-            background.add_css_class (Granite.CssClass.CARD);
-        } else {
-            load_remote_art.begin (uri);
-        }
+        /* Read when it can be seen; until then the previous art stays */
+        pending_art = uri;
+        load_art.begin ();
     }
 
-    private async void load_remote_art (string uri) {
-        var file = GLib.File.new_for_uri (uri);
-        var cancellable = load_remote_art_cancel;
+    private void cancel_art () {
+        art_cancellable.cancel ();
+        art_cancellable = new Cancellable ();
+        pending_art = null;
+    }
+
+    private async void load_art () {
+        if (pending_art == null || !get_mapped ()) {
+            return;
+        }
+
+        var uri = pending_art;
+        var cancellable = art_cancellable;
+        pending_art = null;
         try {
-            var stream = yield file.read_async (Priority.DEFAULT, cancellable);
-            var pixbuf = yield new Gdk.Pixbuf.from_stream_async (stream, cancellable);
-            if (pixbuf != null) {
-                background.gicon = pixbuf;
-                background.get_style_context ().set_scale (1);
+            var texture = yield Services.ArtLoader.load (uri, ICON_SIZE * scale_factor, cancellable);
+            if (!cancellable.is_cancelled ()) {
+                background.paintable = texture;
                 background.add_css_class (Granite.CssClass.CARD);
             }
         } catch (Error e) {
-            if (!(e is IOError.CANCELLED)) {
+            debug ("Art %s: %s", uri, e.message);
+            if (!cancellable.is_cancelled ()) {
                 show_app_icon ();
             }
         }
@@ -697,7 +607,7 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
      * Update display info such as artist, the background image, etc.
      */
     protected void update_from_meta () {
-        var metadata = client.player.metadata;
+        var metadata = client.metadata;
         if ("mpris:artUrl" in metadata) {
             var url = metadata["mpris:artUrl"].get_string ();
             if (url != last_art_url) {
@@ -706,7 +616,7 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
             }
         } else {
             last_art_url = "";
-            load_remote_art_cancel.cancel ();
+            cancel_art ();
             show_app_icon ();
         }
 
@@ -724,7 +634,7 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
             (unowned string)[] artists = metadata["xesam:artist"].get_strv ();
             artist_label.label = string.joinv (", ", artists);
         } else {
-            if (client.player.playback_status == "Playing") {
+            if (client.playback_status == "Playing") {
                 artist_label.label = _("Unknown Artist");
             } else {
                 artist_label.label = NOT_PLAYING;
@@ -1142,17 +1052,16 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
             volume_scrolled (event_value, volume_adjustment);
         });
 
-        var streams = Sound.Services.AppStreams.get_default ();
-        ulong handler = streams.changed.connect (update_streams);
-        destroy.connect (() => streams.disconnect (handler));
+        /* Disconnected by itself when the row goes; a closure doing that would keep the row */
+        Sound.Services.AppStreams.get_default ().changed.connect (update_streams);
     }
 
     /* The names this player's audio streams may go by */
     private string[] stream_ids () {
         string[] ids = {};
         if (client != null) {
-            var desktop_entry = client.player.desktop_entry;
-            if (desktop_entry != null && desktop_entry != "") {
+            var desktop_entry = client.desktop_entry;
+            if (desktop_entry != "") {
                 ids += desktop_entry;
             }
 
@@ -1165,7 +1074,8 @@ public class Sound.Widgets.PlayerRow : Gtk.Box {
     }
 
     private void update_streams () {
-        if (volume_scale == null) {
+        /* Worked out when the menu is opened */
+        if (volume_scale == null || !get_mapped ()) {
             return;
         }
 
