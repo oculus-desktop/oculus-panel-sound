@@ -28,7 +28,7 @@ gresource = gnome.compile_resources(
     source_dir: 'data'
 )
 
-wingpanel_dep = dependency('wingpanel-9')
+wingpanel_dep = dependency('orbylispanel')
 wingpanel_indicatorsdir = wingpanel_dep.get_pkgconfig_variable('indicatorsdir', define_variable: ['libdir', libdir])
 
 config_data = configuration_data()
@@ -71,7 +71,7 @@ shared_module(
         dependency('gio-2.0'),
         dependency('gobject-2.0'),
         dependency('json-glib-1.0'),
-        dependency('granite-7', version: '>=7.7.0'),
+        dependency('granite-9', version: '>=9.0.0'),
         dependency('gtk4', version: '>=4.22'),
         dependency('gtk4-wayland'),
         dependency('libpulse'),

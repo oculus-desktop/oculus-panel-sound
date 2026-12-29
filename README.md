@@ -12,7 +12,7 @@ You'll need the following dependencies:
     libgtk-4-dev >= 4.22
     libnotify-dev
     libpulse-dev
-    libwingpanel-9-dev
+    liborbylispanel-dev
     meson (>= 0.57.0)
     valac (>= 0.26)
 

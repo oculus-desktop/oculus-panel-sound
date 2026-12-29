@@ -64,7 +64,7 @@ public class Sound.Widgets.CastRow : Gtk.Box {
             tooltip_text = _("Stop casting"),
             valign = CENTER
         };
-        stop.add_css_class (Granite.STYLE_CLASS_FLAT);
+        stop.add_css_class ("flat");
 
         var text = new Gtk.Box (VERTICAL, 0) {
             hexpand = true,

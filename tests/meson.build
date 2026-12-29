@@ -60,7 +60,7 @@ indicator_deps = [
     dependency('gio-2.0'),
     dependency('gobject-2.0'),
     dependency('json-glib-1.0'),
-    dependency('granite-7'),
+    dependency('granite-9'),
     dependency('gtk4'),
     dependency('gtk4-wayland'),
     dependency('libpulse'),
